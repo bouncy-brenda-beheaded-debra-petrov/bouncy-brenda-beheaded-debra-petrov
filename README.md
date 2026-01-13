@@ -20,6 +20,6 @@
 </p>
 
 <p align="center">
-    <img border="0" src="https://github-readme-stats.vercel.app/api?count_private=true&include_all_commits=true&show_icons=true&theme=github_dark&username=jwds1178" /><br />
-    <img border="0" src="https://github-readme-stats.vercel.app/api/top-langs/?langs_count=10&layout=compact&theme=github_dark&username=jwds1178" />
+    <img border="0" src="https://github-readme-stats.vercel.app/api?count_private=true&include_all_commits=true&show_icons=true&theme=github_dark&username=bouncy-brenda-beheaded-debra-petrov" /><br />
+    <img border="0" src="https://github-readme-stats.vercel.app/api/top-langs/?langs_count=10&layout=compact&theme=github_dark&username=bouncy-brenda-beheaded-debra-petrov" />
 </p>
