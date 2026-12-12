@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="350" height="215" viewBox="0 0 350 215" fill="none" role="img" aria-labelledby="titleId descId">
+<title id="titleId">Most Used Languages</title>
+<desc id="descId">Go 88.02%, HTML 6.21%, JavaScript 2.85%, Swift 1.81%, Python 1.11%</desc>
+<style>
+.header { font: 600 18px 'Segoe UI', Ubuntu, 'Helvetica Neue', Sans-Serif; fill: #4493f8; }
+.lang { font: 400 11px 'Segoe UI', Ubuntu, 'Helvetica Neue', Sans-Serif; fill: #9198a1; }
+</style>
+<rect x="0.5" y="0.5" rx="4.5" width="349" height="214" fill="#0d1117" stroke="#3d444d"/>
+<text class="header" x="25" y="35">Most Used Languages</text>
+<g transform="translate(25, 55)"><circle cx="5" cy="6" r="5" fill="#00ADD8"/><text class="lang" x="15" y="10">Go 88.02%</text></g>
+<g transform="translate(25, 87)"><circle cx="5" cy="6" r="5" fill="#e34c26"/><text class="lang" x="15" y="10">HTML 6.21%</text></g>
+<g transform="translate(25, 119)"><circle cx="5" cy="6" r="5" fill="#f1e05a"/><text class="lang" x="15" y="10">JavaScript 2.85%</text></g>
+<g transform="translate(25, 151)"><circle cx="5" cy="6" r="5" fill="#F05138"/><text class="lang" x="15" y="10">Swift 1.81%</text></g>
+<g transform="translate(25, 183)"><circle cx="5" cy="6" r="5" fill="#3572A5"/><text class="lang" x="15" y="10">Python 1.11%</text></g>
+<circle cx="242.00" cy="127.00" r="56.67" stroke="#00ADD8" stroke-width="12" stroke-dasharray="313.426 356.068" stroke-dashoffset="-0.000" transform="rotate(-90 242.00 127.00)"/>
+<circle cx="242.00" cy="127.00" r="56.67" stroke="#e34c26" stroke-width="12" stroke-dasharray="22.110 356.068" stroke-dashoffset="-313.426" transform="rotate(-90 242.00 127.00)"/>
+<circle cx="242.00" cy="127.00" r="56.67" stroke="#f1e05a" stroke-width="12" stroke-dasharray="10.162 356.068" stroke-dashoffset="-335.536" transform="rotate(-90 242.00 127.00)"/>
+<circle cx="242.00" cy="127.00" r="56.67" stroke="#F05138" stroke-width="12" stroke-dasharray="6.432 356.068" stroke-dashoffset="-345.698" transform="rotate(-90 242.00 127.00)"/>
+<circle cx="242.00" cy="127.00" r="56.67" stroke="#3572A5" stroke-width="12" stroke-dasharray="3.938 356.068" stroke-dashoffset="-352.130" transform="rotate(-90 242.00 127.00)"/>
+</svg>
