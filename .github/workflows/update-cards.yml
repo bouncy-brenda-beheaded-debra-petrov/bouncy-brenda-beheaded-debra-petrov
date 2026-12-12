@@ -1,0 +1,102 @@
+# Draws the two cards on the profile page (stats and top languages) once a day
+# and saves them in this repository under profile/. The profile README shows
+# those saved files, so no outside service holds access to the account.
+#
+# The cards are drawn by scripts/profile_cards.py in this repository, which
+# uses the Python standard library only and talks to api.github.com alone.
+#
+# Needs one repository secret, STATS_TOKEN: a read-only fine-grained token
+# whose resource owner is the james-stewart-biz organization.
+#
+# The first job runs the script and holds only that read-only token. The
+# second job runs only GitHub's own actions and is the only one allowed to
+# write to this repository. When the script cannot read every figure it stops
+# with an error, nothing is committed, and the last good cards stay in place.
+
+name: Update profile cards
+
+on:
+  schedule:
+    - cron: "17 9 * * *" # daily at 4:17 AM Eastern in winter, 5:17 AM in summer
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-profile-cards
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    name: Generate cards
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Draw the cards
+        env:
+          STATS_TOKEN: ${{ secrets.STATS_TOKEN }}
+          STATS_LOGIN: ${{ github.repository_owner }}
+          STATS_ORG: james-stewart-biz
+          STATS_OUT: cards
+        run: python3 -I scripts/profile_cards.py
+
+      - name: Refuse missing or empty cards
+        run: |
+          set -euo pipefail
+          for f in cards/stats.svg cards/top-langs.svg; do
+            if [ ! -s "$f" ]; then
+              echo "::error::$f is missing or empty."
+              exit 1
+            fi
+            if ! grep -q "<svg" "$f"; then
+              echo "::error::$f is not an SVG image."
+              exit 1
+            fi
+          done
+
+      - name: Hand the cards to the commit job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: profile-cards
+          path: |
+            cards/stats.svg
+            cards/top-langs.svg
+          if-no-files-found: error
+          retention-days: 1
+
+  commit:
+    name: Commit cards
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the profile repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Fetch the cards
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: profile-cards
+          path: profile
+
+      - name: Commit the cards if they changed
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add profile/stats.svg profile/top-langs.svg
+          if git diff --cached --quiet; then
+            echo "Cards unchanged; nothing to commit."
+            exit 0
+          fi
+          git commit -m "Update profile cards"
+          git push
