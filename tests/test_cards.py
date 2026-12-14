@@ -33,9 +33,10 @@ NOW = dt.datetime(2026, 12, 11, 12, 0, tzinfo=dt.timezone.utc)
 API = pc.API
 
 
-def repo(full, private=False, fork=False, stars=0, has_issues=True):
+def repo(full, private=False, fork=False, stars=0, has_issues=True, has_pull_requests=True):
     return {"full_name": full, "private": private, "fork": fork,
             "stargazers_count": stars, "has_issues": has_issues,
+            "has_pull_requests": has_pull_requests,
             "owner": {"login": full.split("/")[0]}}
 
 
@@ -234,6 +235,28 @@ class Counting(unittest.TestCase):
         asked = [key for _, key in fake.log]
         self.assertFalse([k for k in asked if "beta-fork/languages" in k or "beta-fork/commits" in k])
         self.assertFalse([k for k in asked if "beta-fork/issues" in k])   # has_issues is off
+
+    def test_repository_with_pull_requests_off_is_not_asked_for_them(self):
+        # GitHub answers 404 for the pull requests of such a repository, as it
+        # did for the profile repository once its pull requests were switched off.
+        fake = standard()
+        fake.put("/users/%s/repos" % L, {"type": "owner", "sort": "full_name", "per_page": 100},
+                 [repo(L + "/" + L, stars=1, has_issues=False, has_pull_requests=False)])
+        del fake.table["/repos/%s/%s/pulls?state=all&per_page=100" % (L, L)]
+        code, text, _ = run(fake)
+        self.assertEqual(code, 0, text)
+        asked = [key for _, key in fake.log]
+        self.assertFalse([k for k in asked if k.startswith("/repos/%s/%s/pulls" % (L, L))])
+        self.assertFalse([k for k in asked if k.startswith("/repos/%s/%s/issues" % (L, L))])
+
+    def test_repository_without_the_setting_is_still_asked_for_pull_requests(self):
+        fake = standard()
+        bare = repo(L + "/" + L, stars=1)
+        del bare["has_pull_requests"]
+        fake.put("/users/%s/repos" % L, {"type": "owner", "sort": "full_name", "per_page": 100}, [bare])
+        code, text, _ = run(fake)
+        self.assertEqual(code, 0, text)
+        self.assertIn(("GET", "/repos/%s/%s/pulls?state=all&per_page=100" % (L, L)), fake.log)
 
     def test_no_comment_requests_without_other_peoples_items(self):
         fake = standard()

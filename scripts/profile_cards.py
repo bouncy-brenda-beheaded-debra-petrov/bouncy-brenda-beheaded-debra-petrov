@@ -354,17 +354,20 @@ def read_repository(gh, repo, login, year_ago):
                 out["touched_recently"] |= _recent(date, year_ago)
 
     others_prs = set()
-    for pr in gh.pages(path + "/pulls", {"state": "all", "per_page": 100},
-                       "the pull requests of " + label):
-        if _same(_author(pr), login):
-            out["prs"] += 1
-            if pr.get("merged_at"):
-                out["merged"] += 1
-            if not fork:
-                out["touched"] = True
-                out["touched_recently"] |= _recent(pr.get("created_at"), year_ago)
-        elif isinstance(pr.get("number"), int):
-            others_prs.add(pr["number"])
+    # A repository with pull requests switched off in its settings answers
+    # 404 for its list of pull requests, so it is not asked for one.
+    if repo.get("has_pull_requests", True):
+        for pr in gh.pages(path + "/pulls", {"state": "all", "per_page": 100},
+                           "the pull requests of " + label):
+            if _same(_author(pr), login):
+                out["prs"] += 1
+                if pr.get("merged_at"):
+                    out["merged"] += 1
+                if not fork:
+                    out["touched"] = True
+                    out["touched_recently"] |= _recent(pr.get("created_at"), year_ago)
+            elif isinstance(pr.get("number"), int):
+                others_prs.add(pr["number"])
 
     others_issues = set()
     if repo.get("has_issues"):
