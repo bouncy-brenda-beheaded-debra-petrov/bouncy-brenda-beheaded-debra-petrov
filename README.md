@@ -1,25 +1,39 @@
-<!-- ### Hey there, I'm James! 👋 -->
+<h1 align="center">Hey, I'm James 👋</h1>
 
-<!--
-    **jwds1178/jwds1178** is a ✨ _special_ ✨ repository because its `README.md` (this file) appears on your GitHub profile.
+<p align="center">
+  <em>I tried to fix the world, but God wouldn't give me his source code.</em>
+</p>
 
-    Here are some ideas to get you started:
+I run an MSP (managed service provider) based in Sudbury, Ontario 🇨🇦. Most of what I write here is in-house tooling for that business: the automation that keeps networks, DNS and devices running without anyone having to babysit them.
 
-    - 🔭 I’m currently working on ...
-    - 🌱 I’m currently learning ...
-    - 👯 I’m looking to collaborate on ...
-    - 🤔 I’m looking for help with ...
-    - 💬 Ask me about ...
-    - 📫 How to reach me: ...
-    - 😄 Pronouns: ...
-    - ⚡ Fun fact: ...
--->
+### 🛠️ What I build
 
-<p>
-    I tried to fix the world, but God wouldn't give me his source code.
+- **DNS filtering and network security**: automation that keeps blocklists and filtering rules current with no manual upkeep
+- **Edge services**: small, fast services on Cloudflare Workers
+- **Zero-trust networking**: private access between sites, servers and devices over Tailscale
+- **Automation**: GitHub Actions pipelines and PowerShell on Windows
+
+### 🧰 Languages and tools
+
+Go · Python · JavaScript · HTML · Swift · PowerShell · GitHub Actions · Cloudflare Workers · Tailscale
+
+### 🏢 Where the work lives
+
+This profile repository is the only public one on my personal account. My business repositories are in the **[james-stewart-biz](https://github.com/james-stewart-biz)** organization. Most of them are private, so if you need access to something, get in touch.
+
+### 📫 Find me
+
+- 💼 Business: [james-stewart.biz](https://james-stewart.biz)
+- 🏡 Personal: [james.the-stewart.family](https://james.the-stewart.family)
+
+<br />
+
+<p align="center">
+  <img src="./profile/stats.svg" alt="James Stewart's GitHub stats" />
+  <br />
+  <img src="./profile/top-langs.svg" alt="Most used languages" />
 </p>
 
 <p align="center">
-    <img border="0" src="./profile/stats.svg" /><br />
-    <img border="0" src="./profile/top-langs.svg" />
+  <sub>A workflow in this repository redraws these cards every day. They are drawn here, not by an outside service.</sub>
 </p>
