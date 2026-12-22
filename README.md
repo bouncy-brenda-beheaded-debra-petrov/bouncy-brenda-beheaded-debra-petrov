@@ -29,9 +29,9 @@ This profile repository is the only public one on my personal account. My busine
 <br />
 
 <p align="center">
-  <img src="./profile/stats.svg" alt="James Stewart's GitHub stats" />
+  <img src="https://raw.githubusercontent.com/james-wd-stewart/james-wd-stewart/cards/stats.svg" alt="James Stewart's GitHub stats" />
   <br />
-  <img src="./profile/top-langs.svg" alt="Most used languages" />
+  <img src="https://raw.githubusercontent.com/james-wd-stewart/james-wd-stewart/cards/top-langs.svg" alt="Most used languages" />
 </p>
 
 <p align="center">
