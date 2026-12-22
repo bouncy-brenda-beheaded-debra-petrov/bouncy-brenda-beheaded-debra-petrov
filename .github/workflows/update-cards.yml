@@ -1,6 +1,8 @@
 # Draws the two cards on the profile page (stats and top languages) once a day
-# and saves them in this repository under profile/. The profile README shows
-# those saved files, so no outside service holds access to the account.
+# and saves them in this repository on a branch of their own, cards, as
+# stats.svg and top-langs.svg. That branch holds those two files and nothing
+# else. The profile README shows the cards as files of this repository, so no
+# outside service holds access to the account.
 #
 # The cards are drawn by scripts/profile_cards.py in this repository, which
 # uses the Python standard library only and talks to api.github.com alone.
@@ -10,8 +12,10 @@
 #
 # The first job runs the script and holds only that read-only token. The
 # second job runs only GitHub's own actions and is the only one allowed to
-# write to this repository. When the script cannot read every figure it stops
-# with an error, nothing is committed, and the last good cards stay in place.
+# write to this repository. It pushes to the branch cards alone, never to main
+# and never by force, and starts that branch with no history when it is
+# missing. When the script cannot read every figure it stops with an error,
+# nothing is committed, and the last good cards stay in place.
 
 name: Update profile cards
 
@@ -86,17 +90,40 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: profile-cards
-          path: profile
+          path: ${{ runner.temp }}/cards
 
-      - name: Commit the cards if they changed
+      - name: Commit the cards to the branch cards if they changed
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add profile/stats.svg profile/top-langs.svg
-          if git diff --cached --quiet; then
-            echo "Cards unchanged; nothing to commit."
-            exit 0
+
+          # The commit's tree is built from the two cards alone, so nothing from
+          # main or from the checkout can land on the branch.
+          stats=$(git hash-object -w --no-filters "$RUNNER_TEMP/cards/stats.svg")
+          langs=$(git hash-object -w --no-filters "$RUNNER_TEMP/cards/top-langs.svg")
+          tree=$(printf '100644 blob %s\tstats.svg\n100644 blob %s\ttop-langs.svg\n' \
+            "$stats" "$langs" | git mktree)
+
+          # Exit status 2 means the branch is not there yet. Any other failure
+          # to look it up stops the job without a commit.
+          found=0
+          git ls-remote --exit-code --heads origin refs/heads/cards > /dev/null || found=$?
+          if [ "$found" -eq 0 ]; then
+            git fetch --quiet --no-tags --depth=1 origin refs/heads/cards
+            parent=$(git rev-parse FETCH_HEAD)
+            if [ "$(git rev-parse "$parent^{tree}")" = "$tree" ]; then
+              echo "Cards unchanged; nothing to commit."
+              exit 0
+            fi
+            commit=$(git commit-tree "$tree" -p "$parent" -m "Update profile cards")
+          elif [ "$found" -eq 2 ]; then
+            echo "Branch cards not found; starting it with no history."
+            commit=$(git commit-tree "$tree" -m "Update profile cards")
+          else
+            echo "::error::Could not look up the branch cards."
+            exit 1
           fi
-          git commit -m "Update profile cards"
-          git push
+
+          # A plain push to the branch cards only: never to main, never forced.
+          git push origin "$commit:refs/heads/cards"
