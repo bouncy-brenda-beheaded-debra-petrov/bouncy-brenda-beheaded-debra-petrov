@@ -12,9 +12,9 @@
 <g transform="translate(25, 119)"><circle cx="5" cy="6" r="5" fill="#f1e05a"/><text class="lang" x="15" y="10">JavaScript 2.82%</text></g>
 <g transform="translate(25, 151)"><circle cx="5" cy="6" r="5" fill="#F05138"/><text class="lang" x="15" y="10">Swift 1.78%</text></g>
 <g transform="translate(25, 183)"><circle cx="5" cy="6" r="5" fill="#3572A5"/><text class="lang" x="15" y="10">Python 1.35%</text></g>
-<circle cx="242.00" cy="127.00" r="56.67" stroke="#00ADD8" stroke-width="12" stroke-dasharray="313.048 356.068" stroke-dashoffset="-0.000" transform="rotate(-90 242.00 127.00)"/>
-<circle cx="242.00" cy="127.00" r="56.67" stroke="#e34c26" stroke-width="12" stroke-dasharray="21.835 356.068" stroke-dashoffset="-313.048" transform="rotate(-90 242.00 127.00)"/>
-<circle cx="242.00" cy="127.00" r="56.67" stroke="#f1e05a" stroke-width="12" stroke-dasharray="10.036 356.068" stroke-dashoffset="-334.883" transform="rotate(-90 242.00 127.00)"/>
-<circle cx="242.00" cy="127.00" r="56.67" stroke="#F05138" stroke-width="12" stroke-dasharray="6.352 356.068" stroke-dashoffset="-344.918" transform="rotate(-90 242.00 127.00)"/>
+<circle cx="242.00" cy="127.00" r="56.67" stroke="#00ADD8" stroke-width="12" stroke-dasharray="313.050 356.068" stroke-dashoffset="-0.000" transform="rotate(-90 242.00 127.00)"/>
+<circle cx="242.00" cy="127.00" r="56.67" stroke="#e34c26" stroke-width="12" stroke-dasharray="21.834 356.068" stroke-dashoffset="-313.050" transform="rotate(-90 242.00 127.00)"/>
+<circle cx="242.00" cy="127.00" r="56.67" stroke="#f1e05a" stroke-width="12" stroke-dasharray="10.035 356.068" stroke-dashoffset="-334.884" transform="rotate(-90 242.00 127.00)"/>
+<circle cx="242.00" cy="127.00" r="56.67" stroke="#F05138" stroke-width="12" stroke-dasharray="6.352 356.068" stroke-dashoffset="-344.919" transform="rotate(-90 242.00 127.00)"/>
 <circle cx="242.00" cy="127.00" r="56.67" stroke="#3572A5" stroke-width="12" stroke-dasharray="4.797 356.068" stroke-dashoffset="-351.271" transform="rotate(-90 242.00 127.00)"/>
 </svg>
