@@ -4,8 +4,9 @@
 It reads GitHub's API with a read-only token, counts repository by repository,
 and writes profile/stats.svg and profile/top-langs.svg. It uses the Python
 standard library only, and it sends requests to api.github.com and nowhere
-else. Nothing is written unless every figure was read: on any error it stops
-with exit code 1 and leaves the last good cards in place.
+else: a redirect to any other address is not followed and stops the run.
+Nothing is written unless every figure was read: on any error it stops with
+exit code 1 and leaves the last good cards in place.
 
 Run by .github/workflows/update-cards.yml. Settings come from the environment:
 
@@ -35,18 +36,20 @@ Where each figure comes from:
   belongs to one of them as those figures have it, the way TSX belongs to
   TypeScript. Files that GitHub marks as generated, submodules and symbolic
   links count nothing, and neither does a folder of code brought in from
-  elsewhere, such as vendor or node_modules: those are the folders that
-  GitHub's language figures leave out by their name. What a repository's
-  .gitattributes file says about such a folder is not seen, because no file is
-  read. The line counts, languages and generated marks are GitHub's own, from
-  its description of each folder. The script never asks for the contents of a
-  file.
+  elsewhere, such as vendor or node_modules: GitHub's language figures leave
+  these out by name too, and VENDORED below says which ones are meant. What a
+  repository's .gitattributes file says about such a folder is not seen,
+  because no file is read. The line counts, languages and generated marks are
+  GitHub's own, from its description of each folder. The script never asks for
+  the contents of a file.
 
   A file over 1 MB (1,048,576 bytes) that would count, but for which GitHub
   gives no line count or a count of zero, counts as zero lines, and the run log
   then says that there was at least one. Without this, one such file would keep
   the cards from ever being drawn again. Any smaller file that would count but
-  has no line count stops the run.
+  has no line count stops the run. So does a repository for which GitHub's
+  language figures name a language but in which no file counts, because its
+  lines would be missing from the total without a sign.
 
   Public repositories of other owners are covered by GitHub's search, with
   the own repositories excluded, so nothing is counted twice. Commits there
@@ -63,9 +66,12 @@ Where each figure comes from:
 
 The run log of a public repository is public. This script therefore never
 prints a repository's name or how many repositories there are, and it names
-a failing repository by its place in the alphabetical list instead. It never
-prints the name of a file or folder, how many there are, or any line figure
-but the total.
+a failing repository by its place in the alphabetical list instead. It leaves
+out the place, too, when GitHub cuts a list of files short, because that
+happens only to a very large repository. It never prints the name of a file or
+folder, how many there are, or any line figure but the total. Of what GitHub
+says about an error it prints the status and words from fixed lists in this
+file, and nothing else.
 
 The rank formula is a port of calculateRank from github-readme-stats
 (https://github.com/anuraghazra/github-readme-stats), MIT License, Copyright
@@ -77,7 +83,8 @@ and the list of folders that hold code brought in from elsewhere are the ones
 GitHub Linguist publishes (https://github.com/github-linguist/linguist), MIT
 License, Copyright (c) GitHub, Inc. The language pairs and the folders were
 copied from its commit ebda35ed17a8c60935e25f0a9845507b1417e479, which is
-release 9.8.2.
+release 9.8.2. Of its vendor list, only the entries that end with a slash were
+copied.
 """
 
 import datetime as dt
@@ -156,8 +163,10 @@ LANG_GROUPS = {
 }
 
 # Folders whose files GitHub's language figures leave out as code brought in
-# from elsewhere: every entry of Linguist's lib/linguist/vendor.yml that names a
-# whole folder. Its entries for single files are not here.
+# from elsewhere: the entries of Linguist's lib/linguist/vendor.yml that end with
+# a slash, all of them. Its other entries are not here: those for single files,
+# and those that name a folder without a closing slash, such as the ones for
+# tiny_mce and CodeMirror.
 VENDORED = re.compile("|".join((
     r"(^|/)cache/", r"^[Dd]ependencies/", r"(^|/)dist/", r"^deps/",
     r"(^|/)node_modules/",
@@ -181,6 +190,13 @@ VENDORED = re.compile("|".join((
 )))
 
 
+# The kinds of GraphQL error that a run's log may name. GitHub publishes no list
+# of them. These are the ones that its command-line client and other public
+# programs look for in its answers and that a query of this script could meet.
+GRAPHQL_ERRORS = ("FORBIDDEN", "INSUFFICIENT_SCOPES", "MAX_NODE_LIMIT_EXCEEDED",
+                  "NOT_FOUND", "RATE_LIMIT", "RATE_LIMITED", "RESOURCE_LIMITS_EXCEEDED")
+
+
 class Stop(Exception):
     """A failure to report in plain words. Its text never holds a
     repository's name, because the run log is public."""
@@ -189,6 +205,26 @@ class Stop(Exception):
 # --------------------------------------------------------------------------
 # Talking to GitHub
 # --------------------------------------------------------------------------
+
+def _may_go_to(url):
+    """The host check. No request, and no header of one, goes to an address
+    that does not pass it."""
+    return url.startswith(API + "/")
+
+
+class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    """Puts the address of a redirect through the host check. Python by itself
+    follows a redirect to any host and takes the token along."""
+
+    def redirect_request(self, request, answer, code, message, headers, address):
+        if not _may_go_to(address):
+            raise Stop("refused a redirect to an address outside https://api.github.com")
+        return super().redirect_request(request, answer, code, message, headers, address)
+
+
+# From here on, urlopen follows redirects by this rule.
+urllib.request.install_opener(urllib.request.build_opener(_CheckedRedirects))
+
 
 class GitHub:
     def __init__(self, token, send=None, sleep=time.sleep):
@@ -199,7 +235,7 @@ class GitHub:
 
     def _send_over_https(self, method, url, body):
         """Returns (status, headers with lower-case names, body text)."""
-        if not url.startswith(API + "/"):
+        if not _may_go_to(url):
             raise Stop("refused a request to a host other than api.github.com")
         request = urllib.request.Request(url, data=body, method=method)
         request.add_header("Authorization", "Bearer " + self._token)
@@ -294,9 +330,8 @@ class GitHub:
         body = json.dumps({"query": query, "variables": variables}).encode()
         _, _, data = self.call("POST", API + "/graphql", what, body=body)
         if not isinstance(data, dict) or data.get("errors") or not data.get("data"):
-            kinds = sorted({str(e.get("type", "error"))
-                            for e in (data or {}).get("errors", [])
-                            if isinstance(e, dict)})
+            kinds = sorted({e["type"] for e in (data or {}).get("errors", [])
+                            if isinstance(e, dict) and e.get("type") in GRAPHQL_ERRORS})
             raise Stop("GitHub's GraphQL answer for %s held errors%s" % (
                 what, " (" + ", ".join(kinds) + ")" if kinds else ""))
         return data["data"]
@@ -410,7 +445,8 @@ def read_lines(gh, repo, commit, languages):
     language is among `languages`, or belongs to one of them, and that is not
     generated, a link, a submodule or in a folder of code brought in from
     elsewhere. Returns (lines, whether a file over 1 MB was counted as zero).
-    Any other count that is missing stops the run."""
+    Any other count that is missing stops the run, and so does a repository in
+    which no file is counted."""
     label = repo["_label"]
     owner, name = str(repo["full_name"]).split("/", 1)
     what = "the list of files of " + label
@@ -418,8 +454,10 @@ def read_lines(gh, repo, commit, languages):
         urllib.parse.quote(str(repo["full_name"])), commit), {"recursive": 1}, what)
     if not isinstance(listing, dict) or not isinstance(listing.get("tree"), list):
         raise Stop("GitHub's answer for %s was not a list" % what)
+    # This error does not say which repository it was: GitHub cuts only a list
+    # over its limit, so the place would tell how large that repository is.
     if listing.get("truncated") is not False:
-        raise Stop("GitHub cut %s short" % what)
+        raise Stop("GitHub cut a repository's list of files short")
 
     # The files to count in each folder, and how many entries each folder has,
     # which is what one question about it costs GitHub. A submodule is of the
@@ -443,7 +481,7 @@ def read_lines(gh, repo, commit, languages):
         room -= entries[folder]
 
     what = "the line counts of " + label
-    lines, zeroed = 0, False
+    lines, zeroed, counted = 0, False, False
     for batch in batches:
         keys = ["f%d" % place for place in range(len(batch))]
         query = ("query($owner: String!, $name: String!, %s) "
@@ -467,12 +505,15 @@ def read_lines(gh, repo, commit, languages):
                 if entry["isGenerated"] or not (
                         language in languages or LANG_GROUPS.get(language) in languages):
                     continue
+                counted = True
                 if not entry["lineCount"] and isinstance(size, int) and size > LARGE_FILE:
                     zeroed = True
                 elif isinstance(entry["lineCount"], int):
                     lines += entry["lineCount"]
                 else:
                     raise Stop("GitHub gave no line count for a file of " + label)
+    if not counted:
+        raise Stop("GitHub names a language for %s, but no file there was counted" % label)
     return lines, zeroed
 
 
