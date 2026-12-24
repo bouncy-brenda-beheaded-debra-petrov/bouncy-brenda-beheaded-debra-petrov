@@ -23,10 +23,30 @@ Where each figure comes from:
 
   Own repositories (those of STATS_ORG, and the account's public ones) are
   read one at a time: stars, languages, commits by the account on the default
-  branch, pull requests, issues, comments and reviews. Commits are counted
-  by listing every commit, so a repository with a very long history takes one
-  request for each hundred commits. Forks are left out of
-  the stars, languages and commit figures, as GitHub does on a profile.
+  branch, lines of code, pull requests, issues, comments and reviews. Commits
+  are counted by listing every commit, so a repository with a very long
+  history takes one request for each hundred commits. Forks are left out of
+  the stars, languages, commit and line figures, as GitHub does on a profile.
+
+  Total Lines of Code is the size of the code in the own repositories, as the
+  files stand at the head of the default branch, whoever wrote them. It counts
+  every line, blank lines and comments included, of each file whose language
+  is among the ones GitHub's language figures name for that repository, or
+  belongs to one of them as those figures have it, the way TSX belongs to
+  TypeScript. Files that GitHub marks as generated, submodules and symbolic
+  links count nothing, and neither does a folder of code brought in from
+  elsewhere, such as vendor or node_modules: those are the folders that
+  GitHub's language figures leave out by their name. What a repository's
+  .gitattributes file says about such a folder is not seen, because no file is
+  read. The line counts, languages and generated marks are GitHub's own, from
+  its description of each folder. The script never asks for the contents of a
+  file.
+
+  A file over 1 MB (1,048,576 bytes) that would count, but for which GitHub
+  gives no line count or a count of zero, counts as zero lines, and the run log
+  then says that there was at least one. Without this, one such file would keep
+  the cards from ever being drawn again. Any smaller file that would count but
+  has no line count stops the run.
 
   Public repositories of other owners are covered by GitHub's search, with
   the own repositories excluded, so nothing is counted twice. Commits there
@@ -43,14 +63,21 @@ Where each figure comes from:
 
 The run log of a public repository is public. This script therefore never
 prints a repository's name or how many repositories there are, and it names
-a failing repository by its place in the alphabetical list instead.
+a failing repository by its place in the alphabetical list instead. It never
+prints the name of a file or folder, how many there are, or any line figure
+but the total.
 
 The rank formula is a port of calculateRank from github-readme-stats
 (https://github.com/anuraghazra/github-readme-stats), MIT License, Copyright
 (c) 2020 Anurag Hazra. The card layout follows that project's cards. The
-icons are drawn here and are not taken from it. Language colours are the ones
+icons are drawn here and are not taken from it.
+
+Language colours, the list of language pairs (which language belongs to which)
+and the list of folders that hold code brought in from elsewhere are the ones
 GitHub Linguist publishes (https://github.com/github-linguist/linguist), MIT
-License, Copyright (c) GitHub, Inc.
+License, Copyright (c) GitHub, Inc. The language pairs and the folders were
+copied from its commit ebda35ed17a8c60935e25f0a9845507b1417e479, which is
+release 9.8.2.
 """
 
 import datetime as dt
@@ -70,6 +97,8 @@ API_VERSION = "2022-11-28"
 LANGS_SHOWN = 5
 MAX_PAGES = 200          # a stop for runaway paging, far above any real need
 SEARCH_LIMIT = 1000      # GitHub's search returns at most this many results
+ENTRIES_PER_REQUEST = 100  # files and subfolders to ask line counts for at once
+LARGE_FILE = 1024 * 1024   # bytes; Linguist does not split a larger file into lines
 
 # The dark_github theme of the old cards.
 TITLE_COLOR = "#4493f8"
@@ -99,6 +128,57 @@ LANG_COLORS = {
     "TeX": "#3D6117", "TypeScript": "#3178c6", "VBScript": "#15dcdc",
     "Vim script": "#199f4b", "Vue": "#41b883", "Zig": "#ec915c",
 }
+
+# The language that GitHub's language figures count each of these under: every
+# "group" in Linguist's lib/linguist/languages.yml, but for the languages of the
+# type "data", which the figures leave out.
+LANG_GROUPS = {
+    "Alpine Abuild": "Shell", "Apollo Guidance Computer": "Assembly",
+    "ARM Assembly": "Assembly", "BibTeX": "TeX", "Bison": "Yacc",
+    "Bluespec BH": "Bluespec", "C2hs Haskell": "Haskell", "Cairo Zero": "Cairo",
+    "CameLIGO": "LigoLANG", "ColdFusion CFC": "ColdFusion", "ECLiPSe": "Prolog",
+    "Ecmarkup": "HTML", "Elvish Transcript": "Elvish", "Filterscript": "RenderScript",
+    "fish": "Shell", "Fortran Free Form": "Fortran", "Gentoo Ebuild": "Shell",
+    "Gentoo Eclass": "Shell", "Glimmer JS": "JavaScript", "Glimmer TS": "TypeScript",
+    "Groovy Server Pages": "Groovy", "HTML+ECR": "HTML", "HTML+EEX": "HTML",
+    "HTML+ERB": "HTML", "HTML+PHP": "HTML", "HTML+Razor": "HTML",
+    "Isabelle ROOT": "Isabelle", "Java Server Pages": "Java",
+    "Java Template Engine": "Java", "JavaScript+ERB": "JavaScript", "JFlex": "Lex",
+    "Jison": "Yacc", "Jison Lex": "Lex", "Julia REPL": "Julia", "Lean 4": "Lean",
+    "Literate Agda": "Agda", "Literate CoffeeScript": "CoffeeScript",
+    "Literate Haskell": "Haskell", "M4Sugar": "M4", "Motorola 68K Assembly": "Assembly",
+    "MUF": "Forth", "NumPy": "Python", "OpenCL": "C", "OpenRC runscript": "Shell",
+    "Parrot Assembly": "Parrot", "Parrot Internal Representation": "Parrot",
+    "Pic": "Roff", "PostCSS": "CSS", "Python console": "Python",
+    "ReasonLIGO": "LigoLANG", "Roff Manpage": "Roff", "Snakemake": "Python",
+    "Tcsh": "Shell", "Terraform Template": "HCL", "TSX": "TypeScript",
+    "Unified Parallel C": "C", "Unix Assembly": "Assembly",
+}
+
+# Folders whose files GitHub's language figures leave out as code brought in
+# from elsewhere: every entry of Linguist's lib/linguist/vendor.yml that names a
+# whole folder. Its entries for single files are not here.
+VENDORED = re.compile("|".join((
+    r"(^|/)cache/", r"^[Dd]ependencies/", r"(^|/)dist/", r"^deps/",
+    r"(^|/)node_modules/",
+    r"(^|/)\.yarn/(releases|plugins|sdks|versions|unplugged)/",
+    r"(^|/)bower_components/", r"(^|/)Godeps/_workspace/", r"(^|/)testdata/",
+    r"(3rd|[Tt]hird)[-_]?[Pp]arty/", r"(^|/)vendors?/",
+    r"(^|/)[Ee]xtern(als?)?/", r"(^|/)[Vv]+endor/", r"^debian/",
+    r"(^|/)bootstrap-datepicker/", r"(^|/)\.vscode/", r"(^|/)ace-builds/",
+    r"(^|/)MathJax/", r"(^|/)docs?/_?(build|themes?|templates?|static)/",
+    r"(^|/)admin_media/", r"(^|/)env/", r"\.xctemplate/", r"\.imageset/",
+    r"(^|/)Carthage/", r"(^|/)Sparkle/",
+    r"(^|/)(Crashlytics|Fabric|BuddyBuildSDK)\.framework/",
+    r"(^|/)gradle/wrapper/", r"(^|/)\.mvn/wrapper/",
+    r"(^|/)[Pp]ackages/.+\.\d+/",
+    r"(^|/)extjs/(\.sencha|docs|builds|cmd|examples|locale|packages|plugins"
+    r"|resources|src|welcome)/",
+    r"(^|/)[Tt]ests?/fixtures/", r"(^|/)[Ss]pecs?/fixtures/",
+    r"(^|/)inst/extdata/", r"(^|/)puphpet/", r"(^|/)\.google_apis/",
+    r"(^|/)\.github/", r"(^|/)\.obsidian/", r"(^|/)\.teamcity/",
+    r"(^|/)xvba_modules/",
+)))
 
 
 class Stop(Exception):
@@ -325,12 +405,84 @@ def list_own_repositories(gh, login, org):
     return repos
 
 
+def read_lines(gh, repo, commit, languages):
+    """The lines in one repository's code at one commit: of every file whose
+    language is among `languages`, or belongs to one of them, and that is not
+    generated, a link, a submodule or in a folder of code brought in from
+    elsewhere. Returns (lines, whether a file over 1 MB was counted as zero).
+    Any other count that is missing stops the run."""
+    label = repo["_label"]
+    owner, name = str(repo["full_name"]).split("/", 1)
+    what = "the list of files of " + label
+    _, _, listing = gh.get("/repos/%s/git/trees/%s" % (
+        urllib.parse.quote(str(repo["full_name"])), commit), {"recursive": 1}, what)
+    if not isinstance(listing, dict) or not isinstance(listing.get("tree"), list):
+        raise Stop("GitHub's answer for %s was not a list" % what)
+    if listing.get("truncated") is not False:
+        raise Stop("GitHub cut %s short" % what)
+
+    # The files to count in each folder, and how many entries each folder has,
+    # which is what one question about it costs GitHub. A submodule is of the
+    # type "commit", and a symbolic link has the mode 120000.
+    files, entries = {}, {}
+    for item in listing["tree"]:
+        folder, _, file = item["path"].rpartition("/")
+        entries[folder] = entries.get(folder, 0) + 1
+        if (item["type"] == "blob" and item["mode"] != "120000"
+                and not VENDORED.search(item["path"])):
+            files.setdefault(folder, {})[file] = item.get("size")
+
+    # Folders of any depth share a request until it is full. GitHub has no
+    # pages for a folder, so a folder larger than that has a request of its own.
+    batches, room = [], 0
+    for folder in sorted(files):
+        if entries[folder] > room:
+            batches.append([])
+            room = ENTRIES_PER_REQUEST
+        batches[-1].append(folder)
+        room -= entries[folder]
+
+    what = "the line counts of " + label
+    lines, zeroed = 0, False
+    for batch in batches:
+        keys = ["f%d" % place for place in range(len(batch))]
+        query = ("query($owner: String!, $name: String!, %s) "
+                 "{ repository(owner: $owner, name: $name) { %s } } "
+                 "fragment folder on Tree "
+                 "{ entries { name lineCount isGenerated language { name } } }" % (
+                     ", ".join("$%s: String!" % key for key in keys),
+                     " ".join("%s: object(expression: $%s) { ...folder }" % (key, key)
+                              for key in keys)))
+        variables = {"owner": owner, "name": name}
+        variables.update((key, "%s:%s" % (commit, folder)) for key, folder in zip(keys, batch))
+        answer = gh.graphql(query, variables, what).get("repository") or {}
+        for key, folder in zip(keys, batch):
+            described = {entry["name"]: entry
+                         for entry in (answer.get(key) or {}).get("entries") or [] if entry}
+            for file, size in files[folder].items():
+                if file not in described:
+                    raise Stop("GitHub cut %s short" % what)
+                entry = described[file]
+                language = (entry["language"] or {}).get("name")
+                if entry["isGenerated"] or not (
+                        language in languages or LANG_GROUPS.get(language) in languages):
+                    continue
+                if not entry["lineCount"] and isinstance(size, int) and size > LARGE_FILE:
+                    zeroed = True
+                elif isinstance(entry["lineCount"], int):
+                    lines += entry["lineCount"]
+                else:
+                    raise Stop("GitHub gave no line count for a file of " + label)
+    return lines, zeroed
+
+
 def read_repository(gh, repo, login, year_ago):
     """Everything the cards need from one of the account's own repositories."""
     path = "/repos/" + urllib.parse.quote(str(repo["full_name"]))
     label = repo["_label"]
     fork = bool(repo.get("fork"))
-    out = {"stars": 0, "languages": {}, "commits": 0, "prs": 0, "merged": 0,
+    out = {"stars": 0, "languages": {}, "commits": 0, "lines": 0,
+           "lines_zeroed": False, "prs": 0, "merged": 0,
            "issues": 0, "prs_commented": 0, "prs_reviewed": 0,
            "issues_commented": 0, "touched": False, "touched_recently": False}
 
@@ -345,13 +497,17 @@ def read_repository(gh, repo, login, year_ago):
         # author filter is not used: it misses commits made under an address
         # the account has since dropped. 409 is GitHub's answer for a
         # repository with no commits yet.
+        head = None      # the head of the branch, which the list starts with
         for commit in gh.pages(path + "/commits", {"per_page": 100},
                                "the commits in " + label, accept=(409,)):
+            head = head or commit["sha"]
             if _same((commit.get("author") or {}).get("login"), login):
                 out["commits"] += 1
                 out["touched"] = True
                 date = ((commit.get("commit") or {}).get("author") or {}).get("date")
                 out["touched_recently"] |= _recent(date, year_ago)
+        if out["languages"] and head:
+            out["lines"], out["lines_zeroed"] = read_lines(gh, repo, head, out["languages"])
 
     others_prs = set()
     # A repository with pull requests switched off in its settings answers
@@ -512,14 +668,16 @@ def gather(gh, login, org, expect_private, now):
                    "not approved there, has expired, or has lost its access. Nothing was "
                    "drawn, and the last good cards stay in place")
 
-    totals = {key: 0 for key in ("stars", "commits", "prs", "merged", "issues",
+    totals = {key: 0 for key in ("stars", "commits", "lines", "prs", "merged", "issues",
                                  "prs_commented", "prs_reviewed", "issues_commented")}
     languages = {}
+    lines_zeroed = False
     contributed, contributed_recently = 0, 0
     for repo in repos:
         seen = read_repository(gh, repo, login, year_ago)
         for key in totals:
             totals[key] += seen[key]
+        lines_zeroed |= seen["lines_zeroed"]
         for name, size in seen["languages"].items():
             languages[name] = languages.get(name, 0) + size
         if not repo["_personal"] and seen["touched"]:
@@ -536,6 +694,7 @@ def gather(gh, login, org, expect_private, now):
 
     stats = dict(totals)
     stats.update(profile)
+    stats["lines_zeroed"] = lines_zeroed
     stats["contributed"] = contributed + len(elsewhere["repos"])
     stats["contributed_recently"] = contributed_recently + len(elsewhere["repos_recent"])
     return stats, languages
@@ -571,7 +730,8 @@ def rank_of(stats):
 def short(number):
     if abs(number) < 1000:
         return str(number)
-    return ("%.1f" % (number / 1000)).rstrip("0").rstrip(".") + "k"
+    size, unit = (1000, "k") if abs(number) < 1000000 else (1000000, "M")
+    return ("%.1f" % (number / size)).rstrip("0").rstrip(".") + unit
 
 
 def _star():
@@ -594,6 +754,7 @@ ICONS = {
              '<rect class="solid" x="11" y="1.5" width="3" height="13" rx=".6"/>'),
     "commit": ('<circle class="line" cx="8" cy="8" r="3"/>'
                '<path class="line" d="M1 8h4M11 8h4"/>'),
+    "lines": '<path class="line" d="M2 3.5h7M5 6.5h9M5 9.5h6M2 12.5h4.5"/>',
     "pr": ('<circle class="line" cx="4" cy="3.5" r="1.75"/>'
            '<circle class="line" cx="4" cy="12.5" r="1.75"/>'
            '<circle class="line" cx="12" cy="12.5" r="1.75"/>'
@@ -625,6 +786,7 @@ def stats_rows(stats):
         ("star", "Total Stars Earned", short(stats["stars"])),
         ("bars", "Total Contributions", short(stats["contributions"])),
         ("commit", "Total Commits", short(stats["commits"])),
+        ("lines", "Total Lines of Code", short(stats["lines"])),
         ("pr", "Total PRs", short(stats["prs"])),
         ("merged", "Total PRs Merged", short(stats["merged"])),
         ("percent", "Merged PRs Percentage", "%.2f %%" % share),
@@ -797,6 +959,9 @@ def main(environ=os.environ, gh=None, now=None, out=sys.stdout):
     print("  Rank: %s" % level, file=out)
     print("  Languages: %s" % ", ".join("%s %.2f%%" % pair for pair in top_languages(languages)),
           file=out)
+    if stats["lines_zeroed"]:
+        print("At least one file over 1 MB had no line count from GitHub and was counted "
+              "as zero lines.", file=out)
     print("Wrote %s." % " and ".join(os.path.join(folder, name) for name, _ in cards), file=out)
     return 0
 
