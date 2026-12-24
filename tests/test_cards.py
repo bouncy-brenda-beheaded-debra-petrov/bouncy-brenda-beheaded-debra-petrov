@@ -12,7 +12,9 @@ import os
 import sys
 import tempfile
 import unittest
+import urllib.error
 import urllib.parse
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The script is looked for next to this file's folder first (tests/ beside scripts/),
@@ -40,6 +42,36 @@ def repo(full, private=False, fork=False, stars=0, has_issues=True, has_pull_req
             "owner": {"login": full.split("/")[0]}}
 
 
+def above(path):
+    """The folders a path lies in, from the nearest one up."""
+    while "/" in path:
+        path = path.rpartition("/")[0]
+        yield path
+
+
+FILE, PROGRAM, LINK, SUBMODULE = "100644", "100755", "120000", "160000"
+HEAD_A, HEAD_P = "a" * 40, "b" * 40        # the commits the default branches stand at
+LINES_A = {                                # 130 lines count
+    "main.go": (100, "Go", False, FILE),
+    "run-it.sh": (7, "Shell", False, PROGRAM),
+    "inner/worker.go": (20, "Go", False, FILE),
+    "inner/deeper/deepest/helper.go": (3, "Go", False, FILE),
+    "inner/made-by-tool.go": (1001, "Go", True, FILE),
+    "notes.md": (1002, "Markdown", False, FILE),
+    "no-language": (1003, None, False, FILE),
+    "shortcut.go": (1004, "Go", False, LINK),
+    "borrowed-module": (1005, "Go", False, SUBMODULE),
+    "vendor/their-lib/theirs.go": (1006, "Go", False, FILE),
+}
+LINES_P = {                                # 10 lines count
+    "tool.sh": (4, "Shell", False, FILE),
+    "pages/first.html": (6, "HTML", False, FILE),
+}
+# What no log, card or error may hold: the names of files and folders.
+PRIVATE_WORDS = sorted({part for files in (LINES_A, LINES_P) for path in files
+                        for part in [path] + path.split("/")})
+
+
 class Fake:
     """Answers requests from a table keyed by path and query."""
 
@@ -55,11 +87,49 @@ class Fake:
                                         "totalPullRequestReviewContributions": 4}}
         self.calendar = {2025: 10, 2026: 20}
         self.fail_once = {}
+        self.files = {}
+        self.sizes = {}                  # the bytes of a file, when they matter
+        self.asked = []                  # the variables of each request for line counts
+        self.spoil = lambda data: data   # a test's way to damage the line counts
 
     def put(self, path, params, body, status=200, link=None):
         key = path + ("?" + urllib.parse.urlencode(params) if params else "")
         headers = {"link": link} if link else {}
         self.table[key] = (status, headers, json.dumps(body))
+
+    def hold(self, full, files, sha):
+        """Puts files in a repository whose list of commits starts with `sha`,
+        as {path: (lines, language, generated, mode)}."""
+        self.files[full] = files
+        commits = "/repos/%s/commits?per_page=100" % full
+        status, headers, listed = self.table[commits]
+        listed = json.loads(listed)
+        listed = [dict(commit, sha=sha if place == 0 else "0" * 40)
+                  for place, commit in enumerate(listed)]
+        self.table[commits] = (status, headers, json.dumps(listed))
+        tree = [{"path": path, "mode": mode, "type": "commit"} if mode == SUBMODULE else
+                {"path": path, "mode": mode, "type": "blob", "size": self.sizes.get(path, 1000)}
+                for path, (_, _, _, mode) in files.items()]
+        tree += [{"path": folder, "mode": "040000", "type": "tree"}
+                 for folder in sorted({up for path in files for up in above(path)})]
+        self.put("/repos/%s/git/trees/%s" % (full, sha), {"recursive": 1},
+                 {"sha": sha, "tree": tree, "truncated": False})
+
+    def entries(self, full, folder):
+        """What GitHub's GraphQL API says of one folder: its files and links,
+        its submodules and its subfolders."""
+        found = {}
+        for path, (lines, language, generated, _) in self.files[full].items():
+            parent, _, name = path.rpartition("/")
+            if parent == folder:
+                found[name] = {"name": name, "lineCount": lines, "isGenerated": generated,
+                               "language": {"name": language} if language else None}
+            for up in above(path):
+                parent, _, name = up.rpartition("/")
+                if parent == folder:
+                    found[name] = {"name": name, "lineCount": None, "isGenerated": False,
+                                   "language": None}
+        return {"entries": list(found.values())} if found else None
 
     def send(self, method, url, body):
         assert url.startswith(API + "/"), url
@@ -69,6 +139,14 @@ class Fake:
             return self.fail_once.pop(key)
         if method == "POST" and key == "/graphql":
             query = json.loads(body)["query"]
+            if "lineCount" in query:
+                given = json.loads(body)["variables"]
+                self.asked.append(given)
+                full = "%s/%s" % (given["owner"], given["name"])
+                data = {"repository": {
+                    key: self.entries(full, expression.partition(":")[2])
+                    for key, expression in given.items() if key not in ("owner", "name")}}
+                return 200, {}, json.dumps({"data": self.spoil(data)})
             if "contributionCalendar" in query:
                 data = {"user": {"y%d" % y: {"contributionCalendar": {"totalContributions": n}}
                                  for y, n in self.calendar.items()}}
@@ -181,6 +259,9 @@ def standard():
     f.search[("/search/commits", "author:%s repo:x/one" % L)] = (
         1, [{"commit": {"author": {"date": new}}}], False)
     f.search[("/search/commits", "author:%s repo:x/two" % L)] = (0, [], False)
+    # the files at the head of the default branches
+    f.hold(O + "/alpha-secret", LINES_A, HEAD_A)
+    f.hold(L + "/" + L, LINES_P, HEAD_P)
     return f
 
 
@@ -204,6 +285,7 @@ class Counting(unittest.TestCase):
         self.assertEqual(rows["Total Stars Earned"], "3")          # 2 + 1, fork's 50 left out
         self.assertEqual(rows["Total Contributions"], "30")        # 10 + 20
         self.assertEqual(rows["Total Commits"], "64")              # 56 in alpha + 1 personal, and 6 + 1 elsewhere
+        self.assertEqual(rows["Total Lines of Code"], "140")       # 130 in alpha + 10 personal
         self.assertEqual(rows["Total PRs"], "6")                   # 3 alpha + 1 fork + 2 elsewhere
         self.assertEqual(rows["Total PRs Merged"], "3")            # 1 + 1 + 1
         self.assertEqual(rows["Merged PRs Percentage"], "50.00 %")
@@ -279,6 +361,240 @@ class Counting(unittest.TestCase):
             svg = handle.read()
         self.assertEqual(svg.count("<circle"), 10)   # five dots and five arcs
         self.assertIn(pc.DEFAULT_LANG_COLOR, svg)
+
+
+def lines_of(fake):
+    """The new row's figure in a run that must succeed."""
+    code, text, _ = run(fake)
+    assert code == 0, text
+    return [line.split(": ")[1] for line in text.splitlines()
+            if line.startswith("  Total Lines of Code: ")][0]
+
+
+class CountingLines(unittest.TestCase):
+    def one_repository(self, files, languages=("Go",), sizes=()):
+        """A run where only alpha-secret holds files that can count."""
+        fake = standard()
+        fake.sizes = dict(sizes)
+        fake.put("/repos/%s/alpha-secret/languages" % O, None, {name: 1 for name in languages})
+        fake.hold(O + "/alpha-secret", files, HEAD_A)
+        fake.hold(L + "/" + L, {}, HEAD_P)
+        return fake
+
+    def test_folders_inside_folders(self):
+        files = {"a.go": (1, "Go", False, FILE),
+                 "one/b.go": (20, "Go", False, FILE),
+                 "one/two/three/four/five/c.go": (300, "Go", False, FILE),
+                 "other/two/d.go": (400, "Go", False, PROGRAM)}
+        self.assertEqual(lines_of(self.one_repository(files)), "721")
+
+    def test_what_counts_nothing(self):
+        plain = (500, "Go", False, FILE)
+        self.assertEqual(lines_of(self.one_repository(
+            {"main.go": (100, "Go", False, FILE), "more.go": plain})), "600")
+        for path, entry in (
+                ("generated.go", (500, "Go", True, FILE)),
+                ("other-language.md", (500, "Markdown", False, FILE)),
+                ("unnamed.py", (500, "Python", False, FILE)),       # Python is personal's only
+                ("without-language", (500, None, False, FILE)),
+                ("link.go", (500, "Go", False, LINK)),
+                ("module", (500, "Go", False, SUBMODULE)),
+                ("vendor/lib/x.go", plain),
+                ("web/node_modules/lib/x.go", plain),
+                ("src/third_party/x.go", plain)):
+            with self.subTest(path):
+                self.assertEqual(lines_of(self.one_repository(
+                    {"main.go": (100, "Go", False, FILE), path: entry})), "100")
+
+    def test_a_folder_that_only_sounds_borrowed_counts(self):
+        for path in ("vendoring/x.go", "vendor.go", "src/distance/x.go", "app/dependencies/x.go"):
+            with self.subTest(path):
+                self.assertEqual(lines_of(self.one_repository(
+                    {path: (500, "Go", False, FILE)})), "500")
+
+    def test_a_file_without_a_count_that_does_not_count_stops_nothing(self):
+        files = {"main.go": (100, "Go", False, FILE), "photo.png": (None, None, False, FILE),
+                 "data.json": (None, "JSON", False, FILE), "made.go": (None, "Go", True, FILE)}
+        self.assertEqual(lines_of(self.one_repository(files)), "100")
+
+    def test_a_language_counts_with_the_one_it_belongs_to(self):
+        files = {"a.ts": (1, "TypeScript", False, FILE), "b.tsx": (20, "TSX", False, FILE),
+                 "c.fish": (300, "fish", False, FILE), "d.erb": (4000, "HTML+ERB", False, FILE)}
+        for languages, lines in ((("TypeScript",), "21"), (("TypeScript", "Shell"), "321"),
+                                 (("Shell",), "300"), (("HTML",), "4k"), (("Go",), "0"),
+                                 (("TSX",), "20")):
+            with self.subTest(languages):
+                self.assertEqual(lines_of(self.one_repository(files, languages)), lines)
+
+    def test_language_pairs(self):
+        # GitHub's figures name only the second of a pair, so no pair leads to another
+        self.assertFalse(set(pc.LANG_GROUPS) & set(pc.LANG_GROUPS.values()))
+        self.assertIn("ebda35ed17a8c60935e25f0a9845507b1417e479", pc.__doc__)
+
+    ZEROED = ("At least one file over 1 MB had no line count from GitHub and was counted "
+              "as zero lines.")
+
+    def test_a_file_over_1_mb_without_a_line_count_is_zero_lines(self):
+        for count in (None, 0):
+            with self.subTest(count):
+                fake = self.one_repository(
+                    {"main.go": (100, "Go", False, FILE), "inner/huge.go": (count, "Go", False, FILE),
+                     "inner/vast.go": (count, "Go", False, FILE)},
+                    sizes={"inner/huge.go": 1024 * 1024 + 1, "inner/vast.go": 9876543})
+                code, text, folder = run(fake)
+                self.assertEqual(code, 0, text)
+                self.assertIn("  Total Lines of Code: 100\n", text)
+                self.assertEqual(text.splitlines().count(self.ZEROED), 1)   # one line for two files
+                with open(os.path.join(folder, "stats.svg"), encoding="utf-8") as handle:
+                    self.assertNotIn("1 MB", handle.read())
+                for word in ("huge", "vast", "inner", "main.go", "9876543", "1048577"):
+                    self.assertNotIn(word, text)
+
+    def test_the_line_about_1_mb_is_printed_only_when_a_file_was_counted_as_zero(self):
+        large = 1024 * 1024 + 1
+        for path, entry, lines in (
+                ("counted.go", (50000, "Go", False, FILE), "50.1k"),     # GitHub did count it
+                ("made.go", (None, "Go", True, FILE), "100"),            # these never count
+                ("data.json", (None, "JSON", False, FILE), "100"),
+                ("photo.png", (None, None, False, FILE), "100"),
+                ("link.go", (None, "Go", False, LINK), "100"),
+                ("vendor/x.go", (None, "Go", False, FILE), "100")):
+            with self.subTest(path):
+                fake = self.one_repository({"main.go": (100, "Go", False, FILE), path: entry},
+                                           sizes={path: large})
+                code, text, _ = run(fake)
+                self.assertEqual(code, 0, text)
+                self.assertIn("  Total Lines of Code: %s\n" % lines, text)
+                self.assertNotIn("1 MB", text)
+        _, text, _ = run(standard())
+        self.assertNotIn("1 MB", text)
+
+    def test_an_empty_file_counts_nothing_and_stops_nothing(self):
+        fake = self.one_repository({"main.go": (100, "Go", False, FILE),
+                                    "empty.go": (0, "Go", False, FILE)}, sizes={"empty.go": 0})
+        code, text, _ = run(fake)
+        self.assertEqual(code, 0, text)
+        self.assertIn("  Total Lines of Code: 100\n", text)
+        self.assertNotIn("1 MB", text)
+
+    def test_fork_and_repository_without_languages_get_no_new_request(self):
+        fake = standard()
+        # the empty repository, now with a commit but still without languages
+        fake.put("/repos/%s/empty-secret/commits" % O, {"per_page": 100},
+                 [{"sha": "e" * 40, "author": None, "commit": {}}])
+        lines_of(fake)
+        trees = [key for _, key in fake.log if "/git/" in key]
+        self.assertEqual(trees, ["/repos/%s/alpha-secret/git/trees/%s?recursive=1" % (O, HEAD_A),
+                                 "/repos/%s/%s/git/trees/%s?recursive=1" % (L, L, HEAD_P)])
+        self.assertEqual({given["name"] for given in fake.asked}, {"alpha-secret", L})
+
+    def test_a_repository_without_commits_counts_nothing(self):
+        fake = standard()
+        fake.put("/repos/%s/empty-secret/languages" % O, None, {"Go": 1})    # commits answer 409
+        self.assertEqual(lines_of(fake), "140")
+        self.assertFalse([key for _, key in fake.log if "empty-secret/git/" in key])
+
+    def test_folders_share_requests_until_one_is_full(self):
+        def folder(name, size):
+            return {"%s/%d.go" % (name, i): (1, "Go", False, FILE) for i in range(size)}
+        # 60 + 40 fit one request, 30 opens the next, and 250 has one of its own
+        files = {}
+        for name, size in (("a", 60), ("b", 40), ("c", 30), ("d", 250), ("e", 1)):
+            files.update(folder(name, size))
+        fake = self.one_repository(files)
+        self.assertEqual(lines_of(fake), "381")
+        folders = [[expression for key, expression in given.items() if key.startswith("f")]
+                   for given in fake.asked]
+        self.assertEqual(folders, [["%s:%s" % (HEAD_A, name) for name in names]
+                                   for names in (["a", "b"], ["c"], ["d"], ["e"])])
+
+    def test_a_small_repository_adds_two_requests(self):
+        def requests(fake):
+            _, text, _ = run(fake)
+            return int(text.split("with ")[1].split(" requests")[0])
+        fake = standard()
+        with_lines = requests(fake)
+        self.assertEqual(with_lines, len(fake.log))
+        original, pc.read_lines = pc.read_lines, lambda *given: (0, False)
+        try:
+            without = requests(standard())
+        finally:
+            pc.read_lines = original
+        self.assertEqual(with_lines - without, 4)          # two repositories
+
+    def test_requests_go_to_githubs_api_and_ask_for_no_contents(self):
+        fake = standard()
+        original, sent = fake.send, []
+
+        def send(method, url, body):
+            sent.append((method, url, body))
+            return original(method, url, body)
+        fake.send = send
+        lines_of(fake)
+        new = [(method, url, body) for method, url, body in sent
+               if "/git/" in url or (body and b"lineCount" in body)]
+        self.assertEqual(len(new), 4)
+        for method, url, body in new:
+            parts = urllib.parse.urlsplit(url)
+            self.assertEqual((parts.scheme, parts.netloc), ("https", "api.github.com"))
+            if body is None:
+                self.assertRegex(parts.path, r"^/repos/[^/]+/[^/]+/git/trees/[0-9a-f]{40}$")
+            else:
+                self.assertEqual((method, parts.path), ("POST", "/graphql"))
+                asked = json.loads(body)["query"]
+                self.assertIn("{ entries { name lineCount isGenerated language { name } } }", asked)
+                for word in ("text", "Blob", "object {", "oid", "path"):
+                    self.assertNotIn(word, asked)
+        for _, url, _ in sent:
+            for word in ("/contents", "/blobs", "/tarball", "/zipball", "/readme", "/compare"):
+                self.assertNotIn(word, url)
+
+    def test_these_requests_go_through_the_sender_with_the_host_check(self):
+        fake, hosts = standard(), []
+
+        def urlopen(request, timeout):
+            hosts.append(request.host)
+            status, headers, text = fake.send(request.method, request.full_url, request.data)
+            answer = io.BytesIO(text.encode())
+            answer.status, answer.headers = status, headers
+            if status != 200:
+                raise urllib.error.HTTPError(request.full_url, status, "", headers, answer)
+            return answer
+        original, urllib.request.urlopen = urllib.request.urlopen, urlopen
+        try:
+            stats, _ = pc.gather(pc.GitHub("t0ken"), L, O, True, NOW)
+            self.assertEqual(stats["lines"], 140)
+            self.assertEqual(set(hosts), {"api.github.com"})
+            self.assertEqual(len(fake.asked), 2)
+            asked = len(hosts)
+            for path in ("/graphql", "/repos/o/r/git/trees/x?recursive=1"):
+                with self.assertRaises(pc.Stop):
+                    pc.GitHub("t0ken").call("GET", "https://api.github.com.example" + path, "x")
+            self.assertEqual(len(hosts), asked, "a refused request must not be sent")
+        finally:
+            urllib.request.urlopen = original
+
+    def test_log_and_cards_hold_the_total_alone(self):
+        fake = standard()
+        code, text, folder = run(fake)
+        self.assertEqual(code, 0, text)
+        shown = text
+        for name in ("stats.svg", "top-langs.svg"):
+            with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                shown += handle.read()
+        for word in PRIVATE_WORDS:
+            self.assertNotIn(word, shown)
+        # the lines of one repository (130, 10) or of one language (123, 11)
+        self.assertNotRegex(text.split("\n", 1)[1], r"\b(130|10|123|11)\b")
+        self.assertEqual([line.split(":")[0].strip() for line in text.splitlines()], [
+            "Every figure was read, with %d requests." % len(fake.log),
+            "Total Stars Earned", "Total Contributions", "Total Commits", "Total Lines of Code",
+            "Total PRs", "Total PRs Merged", "Merged PRs Percentage", "Total PRs Reviewed",
+            "Total Issues", "Total Discussions Started", "Total Discussions Answered",
+            "PRs Commented", "PRs Reviewed", "Issues Commented", "Contributed to (last year)",
+            "Contributed to (all time)", "Rank", "Languages",
+            "Wrote %s and %s." % (os.path.join(folder, "stats.svg"),
+                                  os.path.join(folder, "top-langs.svg"))])
 
 
 class Refusing(unittest.TestCase):
@@ -377,6 +693,124 @@ class Refusing(unittest.TestCase):
         fake.graphql_user = {"name": "alpha-secret"}          # missing keys: KeyError inside
         self.assert_stopped(fake, "an unexpected KeyError at line")
 
+    TREE = "/repos/%s/alpha-secret/git/trees/%s?recursive=1" % (O, HEAD_A)
+    LABEL = "organization repository 1 (private, alphabetical order)"
+
+    def assert_lines_stop(self, fake, needle):
+        text = self.assert_stopped(fake, needle)
+        self.assertEqual(len(text.splitlines()), 1, text)
+        for word in PRIVATE_WORDS:
+            self.assertNotIn(word, text)
+        return text
+
+    def test_a_list_of_files_that_cannot_be_read(self):
+        for status in (403, 404, 409, 500):
+            with self.subTest(status):
+                fake = standard()
+                fake.table[self.TREE] = (status, {}, json.dumps({"message": "main.go is secret"}))
+                self.assert_lines_stop(
+                    fake, "GitHub answered %d for the list of files of %s" % (status, self.LABEL))
+
+    def test_a_list_of_files_that_is_cut_short(self):
+        fake = standard()
+        status, headers, body = fake.table[self.TREE]
+        fake.table[self.TREE] = (status, headers, json.dumps(dict(json.loads(body), truncated=True)))
+        self.assert_lines_stop(fake, "GitHub cut the list of files of %s short" % self.LABEL)
+
+    def test_a_list_of_files_that_is_no_list(self):
+        for body in ("[]", "{}", "null", '{"tree": null, "truncated": false}'):
+            with self.subTest(body):
+                fake = standard()
+                fake.table[self.TREE] = (200, {}, body)
+                self.assert_lines_stop(fake, "the list of files of %s was not a list" % self.LABEL)
+
+    def answer_line_counts_with(self, *answer):
+        fake = standard()
+        original = fake.send
+
+        def send(method, url, body):
+            if body and b"lineCount" in body:
+                fake.log.append((method, "line counts"))
+                return answer
+            return original(method, url, body)
+        fake.send = send
+        return fake
+
+    def test_line_counts_that_take_too_long(self):
+        for status in (0, 502, 504):
+            with self.subTest(status):
+                fake = self.answer_line_counts_with(status, {}, "main.go took too long")
+                self.assert_lines_stop(fake, "for the line counts of " + self.LABEL)
+                self.assertEqual(fake.log.count(("POST", "line counts")), 4)
+
+    def test_line_counts_with_errors(self):
+        # GitHub sends what it has along with the error when a query costs too much
+        fake = self.answer_line_counts_with(200, {}, json.dumps(
+            {"data": {"repository": {"f0": {"entries": []}}},
+             "errors": [{"type": "RESOURCE_LIMITS_EXCEEDED", "message": "at main.go"}]}))
+        self.assert_lines_stop(fake, "the line counts of %s held errors (RESOURCE_LIMITS_EXCEEDED)"
+                               % self.LABEL)
+
+    def test_line_counts_that_are_cut_short(self):
+        def no_repository(data):
+            return {"repository": None}
+
+        def no_folder(data):
+            data["repository"]["f0"] = None
+            return data
+
+        def no_entries(data):
+            data["repository"]["f0"] = {"entries": None}
+            return data
+
+        def empty_entry(data):
+            data["repository"]["f0"]["entries"][0] = None
+            return data
+
+        def one_missing(data):
+            del data["repository"]["f1"]["entries"][0]
+            return data
+        for spoil in (no_repository, no_folder, no_entries, empty_entry, one_missing):
+            with self.subTest(spoil.__name__):
+                fake = standard()
+                fake.spoil = spoil
+                self.assert_lines_stop(fake, "GitHub cut the line counts of %s short" % self.LABEL)
+
+    def test_a_counted_file_without_a_line_count(self):
+        for size in (1000, 1024 * 1024, None):      # up to 1 MB, and of a size not given
+            with self.subTest(size):
+                fake = standard()
+                fake.sizes = {"inner/worker.go": size}
+                fake.hold(O + "/alpha-secret",
+                          dict(LINES_A, **{"inner/worker.go": (None, "Go", False, FILE)}), HEAD_A)
+                self.assert_lines_stop(fake, "GitHub gave no line count for a file of " + self.LABEL)
+
+    def test_a_large_file_does_not_hide_a_smaller_one_without_a_line_count(self):
+        fake = standard()
+        fake.sizes = {"main.go": 5000000}
+        fake.hold(O + "/alpha-secret", dict(LINES_A, **{
+            "main.go": (None, "Go", False, FILE), "inner/worker.go": (None, "Go", False, FILE)}), HEAD_A)
+        text = self.assert_lines_stop(fake, "GitHub gave no line count for a file of " + self.LABEL)
+        self.assertNotIn("1 MB", text)
+
+    def test_an_unexpected_answer_about_a_file_hides_its_name(self):
+        def no_mark(data):
+            for folder in data["repository"].values():
+                for entry in folder["entries"]:
+                    del entry["isGenerated"]
+            return data
+
+        def odd_language(data):
+            for folder in data["repository"].values():
+                for entry in folder["entries"]:
+                    entry["language"] = entry["name"]
+            return data
+        for spoil, kind in ((no_mark, "KeyError"), (odd_language, "AttributeError")):
+            with self.subTest(kind):
+                fake = standard()
+                fake.spoil = spoil
+                self.assert_lines_stop(fake, "an unexpected %s at line" % kind)
+
     def test_no_languages(self):
         fake = standard()
         fake.put("/repos/%s/alpha-secret/languages" % O, None, {})
@@ -461,7 +895,7 @@ class Transport(unittest.TestCase):
 
 
 class Drawing(unittest.TestCase):
-    STATS = {"stars": 0, "contributions": 163, "commits": 124, "prs": 34, "merged": 25,
+    STATS = {"stars": 0, "contributions": 163, "commits": 124, "lines": 4321, "prs": 34, "merged": 25,
              "reviews": 0, "issues": 8, "discussions_started": 0, "discussions_answered": 0,
              "prs_commented": 0, "prs_reviewed": 0, "issues_commented": 12,
              "contributed_recently": 3, "contributed": 11, "followers": 0,
@@ -487,8 +921,8 @@ class Drawing(unittest.TestCase):
         svg = pc.draw_stats_card(self.STATS)
         xml.dom.minidom.parseString(svg)
         self.assertIn("James &lt;Stewart&gt; &amp; Co&#x27;s GitHub Stats", svg)
-        self.assertIn('height="445"', svg)
-        self.assertEqual(svg.count('class="stat"'), 30)
+        self.assertIn('height="470"', svg)
+        self.assertEqual(svg.count('class="stat"'), 32)
         langs = pc.draw_languages_card({"Go": 880, "C#": 60, "<b>": 60})
         xml.dom.minidom.parseString(langs)
         self.assertIn("&lt;b&gt; 6.00%", langs)
@@ -501,6 +935,19 @@ class Drawing(unittest.TestCase):
     def test_short_numbers(self):
         self.assertEqual([pc.short(n) for n in (0, 999, 1000, 1049, 1050, 12345)],
                          ["0", "999", "1k", "1k", "1.1k", "12.3k"])
+
+    def test_short_numbers_of_a_million_or_more(self):
+        self.assertEqual([pc.short(n) for n in (999949, 1000000, 1049999, 1234567, 12345678)],
+                         ["999.9k", "1M", "1M", "1.2M", "12.3M"])
+
+    def test_lines_stand_under_commits_and_change_nothing_else(self):
+        rows = pc.stats_rows(self.STATS)
+        self.assertEqual(rows[2:5], [("commit", "Total Commits", "124"),
+                                     ("lines", "Total Lines of Code", "4.3k"),
+                                     ("pr", "Total PRs", "34")])
+        self.assertEqual(len(rows), 16)
+        self.assertEqual(len({pc.ICONS[icon] for icon in pc.ICONS}), len(pc.ICONS))
+        self.assertEqual(pc.rank_of(self.STATS), pc.rank_of(dict(self.STATS, lines=10 ** 9)))
 
     def test_possessive(self):
         self.assertEqual(pc._possessive("James Stewart"), "James Stewart's")
