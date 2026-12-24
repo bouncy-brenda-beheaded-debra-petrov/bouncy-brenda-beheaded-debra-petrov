@@ -67,11 +67,16 @@ Where each figure comes from:
 The run log of a public repository is public. This script therefore never
 prints a repository's name or how many repositories there are, and it names
 a failing repository by its place in the alphabetical list instead. It leaves
-out the place, too, when GitHub cuts a list of files short, because that
-happens only to a very large repository. It never prints the name of a file or
-folder, how many there are, or any line figure but the total. Of what GitHub
-says about an error it prints the status and words from fixed lists in this
-file, and nothing else.
+out the place, too, where the error would tell that the repository is a large
+one: when GitHub cuts its list of files or its line counts short; when a list
+of its commits, pull requests, issues, comments or reviews has too many pages;
+when a question about its line counts asks too much of GitHub, which is the
+GraphQL error MAX_NODE_LIMIT_EXCEEDED or RESOURCE_LIMITS_EXCEEDED; and when
+such a question may have taken too long, which ends in no connection or in the
+status 502 or 504. It never prints the name of a file or folder, how many
+there are, or any line figure but the total. Of what GitHub says about an
+error it prints the status and words from fixed lists in this file, and
+nothing else.
 
 The rank formula is a port of calculateRank from github-readme-stats
 (https://github.com/anuraghazra/github-readme-stats), MIT License, Copyright
@@ -164,9 +169,11 @@ LANG_GROUPS = {
 
 # Folders whose files GitHub's language figures leave out as code brought in
 # from elsewhere: the entries of Linguist's lib/linguist/vendor.yml that end with
-# a slash, all of them. Its other entries are not here: those for single files,
-# and those that name a folder without a closing slash, such as the ones for
-# tiny_mce and CodeMirror.
+# a slash, all of them. Its other entries, which end in some other way, are not
+# here. Examples of those are the entries for single files, such as jquery.js,
+# for certain files in a named folder, such as the .js files in flow-typed, and
+# for a folder named without a closing slash, such as those of tiny_mce and
+# CodeMirror.
 VENDORED = re.compile("|".join((
     r"(^|/)cache/", r"^[Dd]ependencies/", r"(^|/)dist/", r"^deps/",
     r"(^|/)node_modules/",
@@ -196,6 +203,14 @@ VENDORED = re.compile("|".join((
 GRAPHQL_ERRORS = ("FORBIDDEN", "INSUFFICIENT_SCOPES", "MAX_NODE_LIMIT_EXCEEDED",
                   "NOT_FOUND", "RATE_LIMIT", "RATE_LIMITED", "RESOURCE_LIMITS_EXCEEDED")
 
+# Those of them that say a question asked too much of GitHub, and the statuses
+# that end a question which takes too long: 0 stands for no connection, and
+# GitHub's documentation names the other two. Beside a question about one
+# repository's line counts, each of them hints that this repository is a large
+# one.
+TOO_MUCH = ("MAX_NODE_LIMIT_EXCEEDED", "RESOURCE_LIMITS_EXCEEDED")
+TOO_LONG = (0, 502, 504)
+
 
 class Stop(Exception):
     """A failure to report in plain words. Its text never holds a
@@ -224,6 +239,12 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
 
 # From here on, urlopen follows redirects by this rule.
 urllib.request.install_opener(urllib.request.build_opener(_CheckedRedirects))
+
+
+def _without_place(what):
+    """What an error is about, without the place that says which repository it
+    was, for an error that would tell how large that repository is."""
+    return re.sub(r"(organization|personal) repository \d.*", "a repository", what)
 
 
 class GitHub:
@@ -256,9 +277,11 @@ class GitHub:
         except (urllib.error.URLError, OSError):
             return (0, {}, "")
 
-    def call(self, method, url, what, body=None, accept=()):
+    def call(self, method, url, what, body=None, accept=(), placeless=()):
         """One request, tried again a few times when GitHub asks for a pause
-        or has a passing fault. Returns (status, headers, parsed JSON)."""
+        or has a passing fault. Returns (status, headers, parsed JSON). The
+        error for a status named in `placeless` does not say which repository
+        it was."""
         for attempt in range(4):
             self.calls += 1
             status, headers, text = self._send(method, url, body)
@@ -269,6 +292,8 @@ class GitHub:
                     raise Stop("GitHub's answer for %s was not JSON" % what)
             wait = _pause_wanted(status, headers)
             if wait is None or attempt == 3:
+                if status in placeless:
+                    what = _without_place(what)
                 raise Stop("GitHub answered %s for %s%s" % (
                     status or "no connection", what, _reason(text)))
             self._sleep(wait)
@@ -295,7 +320,9 @@ class GitHub:
             url = _link(headers, "next")
             if url is None:
                 return
-        raise Stop("too many pages for %s" % what)
+        # Of a list of one repository's, this does not say which repository it
+        # was: the limit tells how many items that repository has at least.
+        raise Stop("too many pages for %s" % _without_place(what))
 
     def search(self, kind, query, what, items=False, newest=False, accept=()):
         """GitHub's search. Returns (total, list of items). All items are
@@ -328,10 +355,12 @@ class GitHub:
 
     def graphql(self, query, variables, what):
         body = json.dumps({"query": query, "variables": variables}).encode()
-        _, _, data = self.call("POST", API + "/graphql", what, body=body)
+        _, _, data = self.call("POST", API + "/graphql", what, body=body, placeless=TOO_LONG)
         if not isinstance(data, dict) or data.get("errors") or not data.get("data"):
             kinds = sorted({e["type"] for e in (data or {}).get("errors", [])
                             if isinstance(e, dict) and e.get("type") in GRAPHQL_ERRORS})
+            if any(kind in TOO_MUCH for kind in kinds):
+                what = _without_place(what)
             raise Stop("GitHub's GraphQL answer for %s held errors%s" % (
                 what, " (" + ", ".join(kinds) + ")" if kinds else ""))
         return data["data"]
@@ -498,8 +527,10 @@ def read_lines(gh, repo, commit, languages):
             described = {entry["name"]: entry
                          for entry in (answer.get(key) or {}).get("entries") or [] if entry}
             for file, size in files[folder].items():
+                # Like the error for a cut list of files, this one does not
+                # say which repository it was.
                 if file not in described:
-                    raise Stop("GitHub cut %s short" % what)
+                    raise Stop("GitHub cut a repository's line counts short")
                 entry = described[file]
                 language = (entry["language"] or {}).get("name")
                 if entry["isGenerated"] or not (
