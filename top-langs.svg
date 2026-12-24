@@ -1,20 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="350" height="215" viewBox="0 0 350 215" fill="none" role="img" aria-labelledby="titleId descId">
 <title id="titleId">Most Used Languages</title>
-<desc id="descId">Go 87.66%, HTML 6.10%, JavaScript 2.80%, Swift 1.78%, Python 1.66%</desc>
+<desc id="descId">Go 87.52%, HTML 6.09%, JavaScript 2.80%, Python 1.81%, Swift 1.77%</desc>
 <style>
 .header { font: 600 18px 'Segoe UI', Ubuntu, 'Helvetica Neue', Sans-Serif; fill: #4493f8; }
 .lang { font: 400 11px 'Segoe UI', Ubuntu, 'Helvetica Neue', Sans-Serif; fill: #9198a1; }
 </style>
 <rect x="0.5" y="0.5" rx="4.5" width="349" height="214" fill="#0d1117" stroke="#3d444d"/>
 <text class="header" x="25" y="35">Most Used Languages</text>
-<g transform="translate(25, 55)"><circle cx="5" cy="6" r="5" fill="#00ADD8"/><text class="lang" x="15" y="10">Go 87.66%</text></g>
-<g transform="translate(25, 87)"><circle cx="5" cy="6" r="5" fill="#e34c26"/><text class="lang" x="15" y="10">HTML 6.10%</text></g>
+<g transform="translate(25, 55)"><circle cx="5" cy="6" r="5" fill="#00ADD8"/><text class="lang" x="15" y="10">Go 87.52%</text></g>
+<g transform="translate(25, 87)"><circle cx="5" cy="6" r="5" fill="#e34c26"/><text class="lang" x="15" y="10">HTML 6.09%</text></g>
 <g transform="translate(25, 119)"><circle cx="5" cy="6" r="5" fill="#f1e05a"/><text class="lang" x="15" y="10">JavaScript 2.80%</text></g>
-<g transform="translate(25, 151)"><circle cx="5" cy="6" r="5" fill="#F05138"/><text class="lang" x="15" y="10">Swift 1.78%</text></g>
-<g transform="translate(25, 183)"><circle cx="5" cy="6" r="5" fill="#3572A5"/><text class="lang" x="15" y="10">Python 1.66%</text></g>
-<circle cx="242.00" cy="127.00" r="56.67" stroke="#00ADD8" stroke-width="12" stroke-dasharray="312.113 356.068" stroke-dashoffset="-0.000" transform="rotate(-90 242.00 127.00)"/>
-<circle cx="242.00" cy="127.00" r="56.67" stroke="#e34c26" stroke-width="12" stroke-dasharray="21.726 356.068" stroke-dashoffset="-312.113" transform="rotate(-90 242.00 127.00)"/>
-<circle cx="242.00" cy="127.00" r="56.67" stroke="#f1e05a" stroke-width="12" stroke-dasharray="9.986 356.068" stroke-dashoffset="-333.839" transform="rotate(-90 242.00 127.00)"/>
-<circle cx="242.00" cy="127.00" r="56.67" stroke="#F05138" stroke-width="12" stroke-dasharray="6.321 356.068" stroke-dashoffset="-343.825" transform="rotate(-90 242.00 127.00)"/>
-<circle cx="242.00" cy="127.00" r="56.67" stroke="#3572A5" stroke-width="12" stroke-dasharray="5.923 356.068" stroke-dashoffset="-350.146" transform="rotate(-90 242.00 127.00)"/>
+<g transform="translate(25, 151)"><circle cx="5" cy="6" r="5" fill="#3572A5"/><text class="lang" x="15" y="10">Python 1.81%</text></g>
+<g transform="translate(25, 183)"><circle cx="5" cy="6" r="5" fill="#F05138"/><text class="lang" x="15" y="10">Swift 1.77%</text></g>
+<circle cx="242.00" cy="127.00" r="56.67" stroke="#00ADD8" stroke-width="12" stroke-dasharray="311.640 356.068" stroke-dashoffset="-0.000" transform="rotate(-90 242.00 127.00)"/>
+<circle cx="242.00" cy="127.00" r="56.67" stroke="#e34c26" stroke-width="12" stroke-dasharray="21.693 356.068" stroke-dashoffset="-311.640" transform="rotate(-90 242.00 127.00)"/>
+<circle cx="242.00" cy="127.00" r="56.67" stroke="#f1e05a" stroke-width="12" stroke-dasharray="9.971 356.068" stroke-dashoffset="-333.333" transform="rotate(-90 242.00 127.00)"/>
+<circle cx="242.00" cy="127.00" r="56.67" stroke="#3572A5" stroke-width="12" stroke-dasharray="6.454 356.068" stroke-dashoffset="-343.303" transform="rotate(-90 242.00 127.00)"/>
+<circle cx="242.00" cy="127.00" r="56.67" stroke="#F05138" stroke-width="12" stroke-dasharray="6.311 356.068" stroke-dashoffset="-349.757" transform="rotate(-90 242.00 127.00)"/>
 </svg>
