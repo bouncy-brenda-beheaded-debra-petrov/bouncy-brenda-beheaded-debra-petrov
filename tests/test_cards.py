@@ -4,7 +4,9 @@ They contact nothing: every request the script makes is answered from a table.
 Keep this file in a tests/ folder next to scripts/ in the profile repository
 and run it with:  python tests/test_cards.py
 """
+import contextlib
 import datetime as dt
+import email.message
 import importlib.util
 import io
 import json
@@ -15,6 +17,8 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+import urllib.response
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The script is looked for next to this file's folder first (tests/ beside scripts/),
@@ -378,7 +382,7 @@ class CountingLines(unittest.TestCase):
         fake.sizes = dict(sizes)
         fake.put("/repos/%s/alpha-secret/languages" % O, None, {name: 1 for name in languages})
         fake.hold(O + "/alpha-secret", files, HEAD_A)
-        fake.hold(L + "/" + L, {}, HEAD_P)
+        fake.put("/repos/%s/%s/languages" % (L, L), None, {})
         return fake
 
     def test_folders_inside_folders(self):
@@ -421,8 +425,7 @@ class CountingLines(unittest.TestCase):
         files = {"a.ts": (1, "TypeScript", False, FILE), "b.tsx": (20, "TSX", False, FILE),
                  "c.fish": (300, "fish", False, FILE), "d.erb": (4000, "HTML+ERB", False, FILE)}
         for languages, lines in ((("TypeScript",), "21"), (("TypeScript", "Shell"), "321"),
-                                 (("Shell",), "300"), (("HTML",), "4k"), (("Go",), "0"),
-                                 (("TSX",), "20")):
+                                 (("Shell",), "300"), (("HTML",), "4k"), (("TSX",), "20")):
             with self.subTest(languages):
                 self.assertEqual(lines_of(self.one_repository(files, languages)), lines)
 
@@ -597,6 +600,52 @@ class CountingLines(unittest.TestCase):
                                   os.path.join(folder, "top-langs.svg"))])
 
 
+    def test_the_guard_leaves_alone_what_counts_as_zero_lines(self):
+        for path, count, size in (("huge.go", None, 1024 * 1024 + 1), ("huge.go", 0, 9876543),
+                                  ("empty.go", 0, 0)):
+            with self.subTest((path, count)):
+                fake = self.one_repository({path: (count, "Go", False, FILE)}, sizes={path: size})
+                code, text, _ = run(fake)
+                self.assertEqual(code, 0, text)
+                self.assertIn("  Total Lines of Code: 0\n", text)
+                self.assertEqual(self.ZEROED in text, size > 1024 * 1024)
+
+    def test_the_guard_leaves_alone_a_repository_that_is_not_asked_for_lines(self):
+        fake = standard()
+        # a fork with languages and commits, one without languages, one without commits
+        beta, empty = "/repos/%s/beta-fork" % O, "/repos/%s/empty-secret" % O
+        commit = [{"sha": "e" * 40, "author": None, "commit": {}}]
+        fake.put(beta + "/languages", None, {"Go": 1})
+        fake.put(beta + "/commits", {"per_page": 100}, commit)
+        fake.put(empty + "/languages", None, {"Go": 1})        # its commits answer 409
+        self.assertEqual(lines_of(fake), "140")
+        fake.put(empty + "/languages", None, {})
+        fake.put(empty + "/commits", {"per_page": 100}, commit)
+        self.assertEqual(lines_of(fake), "140")
+        self.assertFalse([key for _, key in fake.log
+                          if key.startswith((beta + "/git/", empty + "/git/"))])
+
+    def test_no_figure_of_one_repository_is_printed_by_any_way(self):
+        # what is printed past `out` ends up in the run's log as well
+        fake = standard()
+        fake.hold(O + "/alpha-secret", {"main.go": (7654, "Go", False, FILE)}, HEAD_A)
+        fake.hold(L + "/" + L, {"tool.sh": (3210, "Shell", False, FILE)}, HEAD_P)
+        for code, spoil in ((0, lambda data: data), (1, lambda data: {"repository": None})):
+            with self.subTest(code):
+                fake.spoil, past = spoil, io.StringIO()
+                with contextlib.redirect_stdout(past), contextlib.redirect_stderr(past):
+                    ended, text, folder = run(fake)
+                self.assertEqual(ended, code, text)
+                self.assertEqual(past.getvalue(), "")
+                shown = text
+                for name in os.listdir(folder):
+                    with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                        shown += handle.read()
+                for figure in ("7654", "7,654", "7.7k", "3210", "3,210", "3.2k"):
+                    self.assertNotIn(figure, shown)
+                self.assertEqual("  Total Lines of Code: 10.9k\n" in text, code == 0)
+
+
 class Refusing(unittest.TestCase):
     def assert_stopped(self, fake, needle, env=None):
         folder = tempfile.mkdtemp()
@@ -715,7 +764,18 @@ class Refusing(unittest.TestCase):
         fake = standard()
         status, headers, body = fake.table[self.TREE]
         fake.table[self.TREE] = (status, headers, json.dumps(dict(json.loads(body), truncated=True)))
-        self.assert_lines_stop(fake, "GitHub cut the list of files of %s short" % self.LABEL)
+        text = self.assert_lines_stop(fake, "GitHub cut a repository's list of files short")
+        self.assertNotIn("alphabetical order", text)       # not even its place in the list
+
+    def test_a_list_of_files_without_its_truncated_mark(self):
+        for mark in ({}, {"truncated": None}, {"truncated": "false"}):
+            with self.subTest(mark):
+                fake = standard()
+                status, headers, body = fake.table[self.TREE]
+                listing = json.loads(body)
+                del listing["truncated"]
+                fake.table[self.TREE] = (status, headers, json.dumps(dict(listing, **mark)))
+                self.assert_lines_stop(fake, "GitHub cut a repository's list of files short")
 
     def test_a_list_of_files_that_is_no_list(self):
         for body in ("[]", "{}", "null", '{"tree": null, "truncated": false}'):
@@ -811,6 +871,96 @@ class Refusing(unittest.TestCase):
                 fake.spoil = spoil
                 self.assert_lines_stop(fake, "an unexpected %s at line" % kind)
 
+    GUARD = "GitHub names a language for %s, but no file there was counted"
+
+    def test_a_repository_with_languages_and_no_counted_file(self):
+        def no_language(entry):
+            entry["language"] = None
+
+        def another_name(entry):
+            if entry["language"]:
+                entry["language"]["name"] = entry["language"]["name"].lower()
+
+        def generated(entry):
+            entry["isGenerated"] = True
+        for change in (no_language, another_name, generated):
+            with self.subTest(change.__name__):
+                def spoil(data, change=change):
+                    for folder in data["repository"].values():
+                        for entry in folder["entries"]:
+                            change(entry)
+                    return data
+                fake = standard()
+                fake.spoil = spoil
+                self.assert_lines_stop(fake, self.GUARD % self.LABEL)
+        for name, files in (
+                ("no files", {}),
+                ("other language", {"x.py": (77, "Python", False, FILE)}),
+                ("borrowed", {"vendor/x.go": (77, "Go", False, FILE)}),
+                ("no files of its own", {"x.go": (77, "Go", False, LINK),
+                                         "y.go": (77, "Go", False, SUBMODULE)})):
+            with self.subTest(name):
+                fake = standard()
+                fake.hold(O + "/alpha-secret", files, HEAD_A)
+                self.assert_lines_stop(fake, self.GUARD % self.LABEL)
+
+    def test_a_later_repository_with_no_counted_file(self):
+        # the lines of the repositories before it do not hide it
+        fake = standard()
+        fake.hold(L + "/" + L, {"notes.md": (77, "Markdown", False, FILE)}, HEAD_P)
+        text = self.assert_lines_stop(
+            fake, self.GUARD % "personal repository 1 (public, alphabetical order)")
+        self.assertNotIn("130", text)
+
+    def test_errors_hold_no_line_figure(self):
+        # each line in full, so that nothing can be added to it unnoticed
+        def missing_count(fake):
+            fake.hold(O + "/alpha-secret",
+                      dict(LINES_A, **{"inner/worker.go": (None, "Go", False, FILE)}), HEAD_A)
+
+        def missing_file(fake):
+            def spoil(data):
+                del data["repository"]["f1"]["entries"][0]
+                return data
+            fake.spoil = spoil
+
+        def cut_list(fake):
+            status, headers, body = fake.table[self.TREE]
+            fake.table[self.TREE] = (status, headers,
+                                     json.dumps(dict(json.loads(body), truncated=True)))
+
+        def no_counted_file(fake):
+            fake.hold(L + "/" + L, {}, HEAD_P)
+
+        def refused(fake):
+            fake.table["/repos/%s/%s/git/trees/%s?recursive=1" % (L, L, HEAD_P)] = (
+                404, {}, json.dumps({"message": "Not Found"}))
+        personal = "personal repository 1 (public, alphabetical order)"
+        for spoil, line in (
+                (missing_count, "GitHub gave no line count for a file of " + self.LABEL),
+                (missing_file, "GitHub cut the line counts of %s short" % self.LABEL),
+                (cut_list, "GitHub cut a repository's list of files short"),
+                (no_counted_file, self.GUARD % personal),
+                (refused, 'GitHub answered 404 for the list of files of %s ("Not Found")' % personal)):
+            with self.subTest(spoil.__name__):
+                fake = standard()
+                spoil(fake)
+                self.assertEqual(self.assert_stopped(fake, ""), "Stopped: %s.\n" % line)
+
+    def test_an_unknown_kind_of_graphql_error_is_not_printed(self):
+        what = "GitHub's GraphQL answer for the line counts of %s held errors" % self.LABEL
+        for kinds, shown in (
+                (["inner/worker.go"], ""), (["SOMETHING_NEW"], ""), (["FORBIDDEN: main.go"], ""),
+                ([None], ""), ([["FORBIDDEN"]], ""), ([{"main.go": 1}], ""),
+                (["NOT_FOUND", "main.go", "FORBIDDEN", "NOT_FOUND"], " (FORBIDDEN, NOT_FOUND)")):
+            with self.subTest(kinds):
+                fake = self.answer_line_counts_with(200, {}, json.dumps(
+                    {"data": None, "errors": [{"type": kind, "message": "m"} for kind in kinds]}))
+                self.assertEqual(self.assert_lines_stop(fake, what),
+                                 "Stopped: %s%s.\n" % (what, shown))
+        fake = self.answer_line_counts_with(200, {}, '{"data": null, "errors": [{"message": "m"}]}')
+        self.assertEqual(self.assert_lines_stop(fake, what), "Stopped: %s.\n" % what)
+
     def test_no_languages(self):
         fake = standard()
         fake.put("/repos/%s/alpha-secret/languages" % O, None, {})
@@ -874,6 +1024,96 @@ class Transport(unittest.TestCase):
         gh = pc.GitHub("t")
         with self.assertRaises(pc.Stop):
             gh._send_over_https("GET", "https://example.com/x", None)
+
+    REFUSED = "Stopped: refused a redirect to an address outside https://api.github.com.\n"
+
+    @contextlib.contextmanager
+    def under_urllib(self, fake, redirects):
+        """Python's own urllib over a stand-in for the connection, which answers
+        with a redirect at the paths named in `redirects`, as {path: (status,
+        address)}. Gives the list of what was sent, as (address, headers)."""
+        sent = []
+
+        def connection(handler, request, timeout=None):
+            sent.append((request.full_url, dict(request.header_items())))
+            path = request.full_url[len(API):]
+            if not request.full_url.startswith(API + "/"):
+                status, headers, text = 200, {}, "{}"
+            elif path in redirects:
+                status, headers, text = redirects[path][0], {"Location": redirects[path][1]}, ""
+            else:
+                status, headers, text = fake.send(request.method, request.full_url, request.data)
+            message = email.message.Message()
+            for name, value in headers.items():
+                message[name] = value
+            answer = urllib.response.addinfourl(
+                io.BytesIO(text.encode()), message, request.full_url, status)
+            answer.msg = ""
+            return answer
+        with mock.patch.object(urllib.request.HTTPSHandler, "https_open", connection), \
+                mock.patch.object(urllib.request.HTTPHandler, "http_open", connection), \
+                mock.patch.object(urllib.request.FTPHandler, "ftp_open", connection):
+            yield sent
+
+    def run_over_urllib(self, redirects):
+        folder, text = tempfile.mkdtemp(), io.StringIO()
+        with self.under_urllib(standard(), redirects) as sent:
+            code = pc.main(environ={"STATS_TOKEN": "t0ken", "STATS_LOGIN": L, "STATS_ORG": O,
+                                    "STATS_OUT": folder}, now=NOW, out=text)
+        return code, text.getvalue(), folder, sent
+
+    LANGUAGES = "/repos/%s/alpha-secret/languages" % O
+
+    def assert_not_followed(self, redirects, line):
+        code, text, folder, sent = self.run_over_urllib(redirects)
+        self.assertEqual((code, text), (1, line))
+        self.assertEqual(os.listdir(folder), [], "nothing may be written")
+        self.assertTrue(sent)
+        for address, _ in sent:
+            self.assertTrue(address.startswith("https://api.github.com/"), address)
+        # the last thing sent is the request that was answered with the redirect
+        self.assertEqual(sent[-1][0], API + list(redirects)[-1])
+
+    def test_a_redirect_to_another_host_stops_the_run(self):
+        for status in (301, 302, 303, 307, 308):
+            for address in ("https://elsewhere.example/alpha-secret", "//elsewhere.example/x",
+                            "https://api.github.com.example/x", "https://api.github.com@x.example/",
+                            "https://github.com/x", "http://api.github.com/x", "ftp://x.example/x"):
+                with self.subTest((status, address)):
+                    self.assert_not_followed({self.LANGUAGES: (status, address)}, self.REFUSED)
+
+    def test_a_redirect_of_a_graphql_request_to_another_host_stops_the_run(self):
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status):
+                self.assert_not_followed(
+                    {"/graphql": (status, "https://elsewhere.example/graphql")}, self.REFUSED)
+
+    def test_a_second_redirect_is_checked_like_the_first(self):
+        self.assert_not_followed(
+            {self.LANGUAGES: (301, API + "/repositories/7/languages"),
+             "/repositories/7/languages": (302, "https://elsewhere.example/x")}, self.REFUSED)
+
+    def test_a_redirect_to_what_is_no_web_address_stops_the_run(self):
+        # Python itself refuses these, so they end as any other status does
+        for address in ("file:///etc/hostname", "data:,x"):
+            with self.subTest(address):
+                self.assert_not_followed(
+                    {self.LANGUAGES: (302, address)}, "Stopped: GitHub answered 302 for the "
+                    "languages of organization repository 1 (private, alphabetical order).\n")
+
+    def test_a_redirect_within_the_api_is_followed(self):
+        code, plain, _, before = self.run_over_urllib({})
+        self.assertEqual(code, 0, plain)
+        for status in (301, 302, 307):
+            for address in (API + "/repos/%s/%s/languages" % (L, L),
+                            "/repos/%s/%s/languages" % (L, L)):
+                with self.subTest((status, address)):
+                    code, text, _, sent = self.run_over_urllib({self.LANGUAGES: (status, address)})
+                    self.assertEqual(code, 0, text)
+                    self.assertEqual(len(sent), len(before) + 1)
+                    self.assertIn("Total Lines of Code: 140", text)
+                    self.assertEqual({headers["Authorization"] for _, headers in sent},
+                                     {"Bearer t0ken"})
 
     def test_search_pages_through_items(self):
         fake = Fake()
