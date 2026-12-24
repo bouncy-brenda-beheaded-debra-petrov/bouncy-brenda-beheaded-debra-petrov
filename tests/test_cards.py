@@ -399,7 +399,7 @@ class CountingLines(unittest.TestCase):
         for path, entry in (
                 ("generated.go", (500, "Go", True, FILE)),
                 ("other-language.md", (500, "Markdown", False, FILE)),
-                ("unnamed.py", (500, "Python", False, FILE)),       # Python is personal's only
+                ("unnamed.py", (500, "Python", False, FILE)),
                 ("without-language", (500, None, False, FILE)),
                 ("link.go", (500, "Go", False, LINK)),
                 ("module", (500, "Go", False, SUBMODULE)),
@@ -800,7 +800,7 @@ class Refusing(unittest.TestCase):
         for status in (0, 502, 504):
             with self.subTest(status):
                 fake = self.answer_line_counts_with(status, {}, "main.go took too long")
-                self.assert_lines_stop(fake, "for the line counts of " + self.LABEL)
+                self.assert_lines_stop(fake, "for the line counts of a repository.")
                 self.assertEqual(fake.log.count(("POST", "line counts")), 4)
 
     def test_line_counts_with_errors(self):
@@ -808,8 +808,8 @@ class Refusing(unittest.TestCase):
         fake = self.answer_line_counts_with(200, {}, json.dumps(
             {"data": {"repository": {"f0": {"entries": []}}},
              "errors": [{"type": "RESOURCE_LIMITS_EXCEEDED", "message": "at main.go"}]}))
-        self.assert_lines_stop(fake, "the line counts of %s held errors (RESOURCE_LIMITS_EXCEEDED)"
-                               % self.LABEL)
+        self.assert_lines_stop(
+            fake, "the line counts of a repository held errors (RESOURCE_LIMITS_EXCEEDED)")
 
     def test_line_counts_that_are_cut_short(self):
         def no_repository(data):
@@ -834,7 +834,7 @@ class Refusing(unittest.TestCase):
             with self.subTest(spoil.__name__):
                 fake = standard()
                 fake.spoil = spoil
-                self.assert_lines_stop(fake, "GitHub cut the line counts of %s short" % self.LABEL)
+                self.assert_lines_stop(fake, "GitHub cut a repository's line counts short")
 
     def test_a_counted_file_without_a_line_count(self):
         for size in (1000, 1024 * 1024, None):      # up to 1 MB, and of a size not given
@@ -938,7 +938,7 @@ class Refusing(unittest.TestCase):
         personal = "personal repository 1 (public, alphabetical order)"
         for spoil, line in (
                 (missing_count, "GitHub gave no line count for a file of " + self.LABEL),
-                (missing_file, "GitHub cut the line counts of %s short" % self.LABEL),
+                (missing_file, "GitHub cut a repository's line counts short"),
                 (cut_list, "GitHub cut a repository's list of files short"),
                 (no_counted_file, self.GUARD % personal),
                 (refused, 'GitHub answered 404 for the list of files of %s ("Not Found")' % personal)):
@@ -960,6 +960,108 @@ class Refusing(unittest.TestCase):
                                  "Stopped: %s%s.\n" % (what, shown))
         fake = self.answer_line_counts_with(200, {}, '{"data": null, "errors": [{"message": "m"}]}')
         self.assertEqual(self.assert_lines_stop(fake, what), "Stopped: %s.\n" % what)
+
+    # The errors that would tell how large one repository is do not say which
+    # one it was. Each line in full, so that nothing can be added to it unnoticed.
+
+    def test_cut_line_counts_hold_no_place(self):
+        for name in ("alpha-secret", L):       # the organization's and the account's own
+            with self.subTest(name):
+                fake = standard()
+                fake.spoil = lambda data: (
+                    {"repository": None} if fake.asked[-1]["name"] == name else data)
+                self.assertEqual(self.assert_lines_stop(fake, ""),
+                                 "Stopped: GitHub cut a repository's line counts short.\n")
+
+    def graphql_errors_line(self, kinds):
+        """The log's line when the line counts come back with errors of these kinds."""
+        return self.assert_lines_stop(self.answer_line_counts_with(200, {}, json.dumps(
+            {"data": None, "errors": [{"type": kind, "message": "m"} for kind in kinds]
+             or [{"message": "m"}]})), "")
+
+    LARGE = ("MAX_NODE_LIMIT_EXCEEDED", "RESOURCE_LIMITS_EXCEEDED")
+    NOT_LARGE = ("FORBIDDEN", "INSUFFICIENT_SCOPES", "NOT_FOUND", "RATE_LIMIT", "RATE_LIMITED")
+
+    def test_a_graphql_error_about_too_large_a_question_holds_no_place(self):
+        line = ("Stopped: GitHub's GraphQL answer for the line counts of a repository "
+                "held errors (%s).\n")
+        for large in self.LARGE:
+            for beside in ((),) + tuple((kind,) for kind in self.NOT_LARGE):
+                with self.subTest((large, beside)):
+                    shown = line % ", ".join(sorted((large,) + beside))
+                    self.assertEqual(self.graphql_errors_line((large,) + beside), shown)
+                    self.assertEqual(self.graphql_errors_line(beside + (large,)), shown)
+            for unknown in ("SOMETHING_NEW", None):
+                with self.subTest((large, unknown)):
+                    self.assertEqual(self.graphql_errors_line((unknown, large)), line % large)
+        self.assertEqual(self.graphql_errors_line(self.LARGE), line % ", ".join(self.LARGE))
+
+    def test_any_other_graphql_error_holds_the_place(self):
+        line = "Stopped: GitHub's GraphQL answer for the line counts of %s held errors%s.\n"
+        for kind in self.NOT_LARGE:
+            with self.subTest(kind):
+                self.assertEqual(self.graphql_errors_line((kind,)),
+                                 line % (self.LABEL, " (%s)" % kind))
+        for kinds in ((), ("SOMETHING_NEW",)):
+            with self.subTest(kinds):
+                self.assertEqual(self.graphql_errors_line(kinds), line % (self.LABEL, ""))
+
+    def test_too_many_pages(self):
+        alpha, own = "/repos/%s/alpha-secret" % O, "/repos/%s/%s" % (L, L)
+        for path, what in (
+                (alpha + "/commits", "the commits in a repository"),
+                (own + "/commits", "the commits in a repository"),
+                (alpha + "/pulls", "the pull requests of a repository"),
+                (alpha + "/issues", "the issues of a repository"),
+                (alpha + "/issues/comments", "the comments in a repository"),
+                (alpha + "/pulls/comments", "the review comments in a repository"),
+                (alpha + "/pulls/9/reviews", "the reviews of a pull request in a repository"),
+                # these two are not one repository's
+                ("/orgs/%s/repos" % O, "the organization's list of repositories"),
+                ("/users/%s/repos" % L, "the account's list of public repositories")):
+            with self.subTest(path):
+                fake = standard()
+                original = fake.send
+
+                def send(method, url, body):
+                    status, headers, text = original(method, url, body)
+                    if urllib.parse.urlsplit(url).path == path:      # every page has a next one
+                        headers = {"link": '<%s>; rel="next"' % url}
+                    return status, headers, text
+                fake.send = send
+                self.assertEqual(self.assert_stopped(fake, ""),
+                                 "Stopped: too many pages for %s.\n" % what)
+                self.assertEqual(len([key for _, key in fake.log
+                                      if urllib.parse.urlsplit(key).path == path]), 200)
+
+    def test_line_counts_that_take_too_long_hold_no_place(self):
+        for status, shown in ((0, "no connection"), (502, "502"), (504, "504")):
+            with self.subTest(status):
+                fake = self.answer_line_counts_with(status, {}, "")
+                self.assertEqual(
+                    self.assert_lines_stop(fake, ""),
+                    "Stopped: GitHub answered %s for the line counts of a repository.\n" % shown)
+
+    def test_any_other_status_for_line_counts_holds_the_place(self):
+        for status in (401, 403, 404, 429, 500, 503):
+            with self.subTest(status):
+                fake = self.answer_line_counts_with(status, {}, "")
+                self.assertEqual(self.assert_lines_stop(fake, ""),
+                                 "Stopped: GitHub answered %d for the line counts of %s.\n"
+                                 % (status, self.LABEL))
+
+    def test_any_other_request_that_takes_too_long_holds_the_place(self):
+        alpha = "/repos/%s/alpha-secret" % O
+        for key, what in ((self.TREE, "the list of files of "),
+                          (alpha + "/languages", "the languages of "),
+                          (alpha + "/commits?per_page=100", "the commits in ")):
+            for status, shown in ((0, "no connection"), (502, "502"), (504, "504")):
+                with self.subTest((key, status)):
+                    fake = standard()
+                    fake.table[key] = (status, {}, "")
+                    self.assertEqual(
+                        self.assert_lines_stop(fake, ""),
+                        "Stopped: GitHub answered %s for %s.\n" % (shown, what + self.LABEL))
 
     def test_no_languages(self):
         fake = standard()
@@ -1042,7 +1144,8 @@ class Transport(unittest.TestCase):
             elif path in redirects:
                 status, headers, text = redirects[path][0], {"Location": redirects[path][1]}, ""
             else:
-                status, headers, text = fake.send(request.method, request.full_url, request.data)
+                status, headers, text = fake.send(
+                    request.get_method(), request.full_url, request.data)
             message = email.message.Message()
             for name, value in headers.items():
                 message[name] = value
@@ -1081,6 +1184,12 @@ class Transport(unittest.TestCase):
                             "https://github.com/x", "http://api.github.com/x", "ftp://x.example/x"):
                 with self.subTest((status, address)):
                     self.assert_not_followed({self.LANGUAGES: (status, address)}, self.REFUSED)
+
+    def test_a_redirect_to_another_port_stops_the_run(self):
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status):
+                self.assert_not_followed(
+                    {self.LANGUAGES: (status, "https://api.github.com:8443/x")}, self.REFUSED)
 
     def test_a_redirect_of_a_graphql_request_to_another_host_stops_the_run(self):
         for status in (301, 302, 303, 307, 308):
